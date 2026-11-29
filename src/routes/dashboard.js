@@ -913,6 +913,7 @@ ${buildSidebar('dashboard', false)}
   <!-- ③ MARKET FILTER (left) + QUICK LINKS (right) — one row, not two. -->
   <div class="dash-toolbar">
   ${dashboardUI.filterHTML(_dashMarkets)}
+  ${widgetsOn ? dashboardWidgets.tickerHTML() : ''}
   ${dashboardUI.quickLinksHTML({ demo: demoMode.isDemo() })}
   </div>
 

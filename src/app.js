@@ -940,6 +940,7 @@ const OPEN_PATHS = [
   "/api/holidays",          // read-only holiday list
   "/api/expiry-dates",      // read-only expiry calendar
   "/api/start-all-roster",  // read-only Start-All roster (dashboard button)
+  "/api/market-snapshot",   // read-only NIFTY / BANK NIFTY / VIX quotes (dashboard ticker)
   "/login-logs",            // login attempts viewer (failed + demo)
   "/login-logs/data",       // login logs JSON data
   "/login-logs/clear",      // reset login logs
@@ -1520,6 +1521,18 @@ app.get("/api/start-all-roster", (req, res) => {
     modes,
     paper:   modes.filter((m) => !m.paperOff).map((m) => m.paper),
   });
+});
+
+// ── Market snapshot — NIFTY / BANK NIFTY / VIX for the dashboard ticker ───────
+// Read-only; cached + joined in utils/marketSnapshot so open tabs cost at most
+// one Fyers quote call per 5 s in session (60 s outside).
+app.get("/api/market-snapshot", async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    res.json(await require("./utils/marketSnapshot").getSnapshot());
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message, quotes: [] });
+  }
 });
 
 // ── Candle Cache Info ─────────────────────────────────────────────────────────

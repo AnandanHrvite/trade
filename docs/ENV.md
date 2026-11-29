@@ -931,7 +931,7 @@ The engine falls back to one value; a status panel or log banner prints another.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `ACCESS_TOKEN` | text | _(secret — set in `.env`)_ | _used in 26 files_ |
+| `ACCESS_TOKEN` | text | _(secret — set in `.env`)_ | _used in 27 files_ |
 | `BACKTEST_DEBUG` | toggle | `false` | _used in 1 file_ |
 | `BB_RSI_ENABLED` | toggle | `false` | _used in 1 file_ |
 | `BREAKEVEN_PTS` | number | `25` | _used in 1 file_ |
