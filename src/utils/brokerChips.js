@@ -10,7 +10,6 @@ const inr0 = (n) => (n < 0 ? '-' : '') + '₹' + Math.abs(Math.round(n)).toLocal
 
 function css() {
   return `
-  .bk-tools { display:flex; align-items:center; gap:8px 14px; flex-wrap:wrap; margin-bottom:12px; }
   .bk-pair { display:flex; gap:6px; flex-wrap:wrap; min-width:0; }
   .bk-row { display:flex; align-items:center; gap:8px; flex-wrap:nowrap; min-height:30px; padding:0 10px; border-radius:7px; box-sizing:border-box; border:1px solid #1a2236; background:#0d1320; }
   .bk-row.ok { border-color:#0d3a1e; background:#04100a; }
@@ -31,17 +30,17 @@ function css() {
   .bk-act.login.fyers { background:#0d3a18; border-color:#1a6030; } .bk-act.login.zerodha { background:#1a4a8a; border-color:#2a6aaa; }
   .bk-act.sync { font-family:inherit; cursor:pointer; background:transparent; border:1px solid currentColor; color:#60a5fa; padding:3px 0; width:2.4em; text-align:center; box-sizing:border-box; }
   .bk-act.sync:disabled { opacity:0.6; cursor:wait; }
-  .bk-right { display:flex; align-items:center; gap:8px 14px; flex-wrap:wrap; margin-left:auto; }
+  .bk-right { display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; }
   .bk-theme { display:inline-flex; align-items:center; gap:6px; }
   .bk-theme label { font-size:0.58rem; text-transform:uppercase; letter-spacing:1px; color:#6d85a8; font-family:'IBM Plex Mono',monospace; }
   .bk-theme select { background:#07111f; border:1px solid #1a2236; color:#e0eaf8; padding:5px 8px; border-radius:4px; font-family:'IBM Plex Mono',monospace; font-size:0.7rem; }
   .bk-clock { font-family:'IBM Plex Mono',monospace; font-size:0.7rem; color:#8ba1c2; white-space:nowrap; font-variant-numeric:tabular-nums; }
   @media (max-width:640px) {
-    .bk-tools { flex-direction:column; align-items:stretch; }
+    .bk-pair { width:100%; }
     .bk-pair > .bk-row { flex:1 1 100%; min-height:44px; }
     .bk-row .bk-wallet { margin-left:auto; }
     .bk-act.login, .bk-act.sync { min-height:36px; } .bk-act.sync { width:44px; }
-    .bk-right { margin-left:0; justify-content:space-between; }
+    .bk-right { width:100%; justify-content:space-between; }
     .bk-theme select { min-height:36px; }
   }
   :root[data-theme="light"] .bk-row { background:#fff; border-color:#e0e4ea; }
@@ -88,13 +87,14 @@ function html({ sessionActive = false } = {}) {
     </div>`;
 }
 
-function themeClockHTML() {
+// after: optional markup placed right after the clock (the page's live dot).
+function themeClockHTML(after = '') {
   const theme = demoMode.isDemo() ? '' : (() => {
     const cur = String(process.env.UI_THEME || 'dark').toLowerCase();
     const opt = (v, l) => `<option value="${v}"${cur === v ? ' selected' : ''}>${l}</option>`;
     return `<span class="bk-theme" title="Colour theme for every page (same as Settings → UI_THEME)"><label for="bkThemeSel">Theme</label><select id="bkThemeSel" onchange="bkSaveTheme(this)">${opt('dark', 'Dark')}${opt('light', 'Light')}${opt('auto', 'Auto')}</select></span>`;
   })();
-  return `<div class="bk-right">${theme}<span class="bk-clock" id="bkClock" title="Current date and time (IST)"></span></div>`;
+  return `<div class="bk-right">${theme}<span class="bk-clock" title="Current date and time (IST)"><span id="bkClock"></span>${after}</span></div>`;
 }
 
 // Needs secretFetch + showAlert (sharedNav modalJS) on the page.

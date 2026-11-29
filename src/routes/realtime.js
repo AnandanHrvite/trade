@@ -207,8 +207,6 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
   .main-content { padding:20px max(24px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
   @media(max-width:768px){ .main-content { padding:12px max(16px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); } }
   .top-bar { display:flex; align-items:center; justify-content:space-between; gap:10px 16px; margin-bottom:12px; flex-wrap:wrap; }
-  .top-bar h1 { margin:0; font-size:1.4rem; font-weight:600; letter-spacing:0.2px; }
-  .top-bar .sub { color:#7d8aa3; font-size:0.78rem; margin-top:2px; }
 
   /* Stop All — the panic button. */
   .top-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
@@ -355,8 +353,6 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
   @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:0.3;} }
 
   /* ── Light-theme overrides (top bar + wallets; cards and tables use --dh-*) ── */
-  :root[data-theme="light"] .top-bar h1 { color:#1e293b; }
-  :root[data-theme="light"] .top-bar .sub { color:#4b5769; }
   :root[data-theme="light"] .trend { background:#fff !important; border-top-color:#e0e4ea; border-right-color:#e0e4ea; border-bottom-color:#e0e4ea; box-shadow:0 1px 3px rgba(0,0,0,0.06); }
   :root[data-theme="light"] .trend-sub, :root[data-theme="light"] .trend-checks { color:#4b5769; }
   :root[data-theme="light"] .wallet { background:#fff !important; border-color:#e0e4ea !important; box-shadow:0 1px 3px rgba(0,0,0,0.06); }
@@ -369,10 +365,9 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
 ${sidebar}
 <main class="main-content">
   <div class="top-bar">
-    <div>
-      <h1>${autoFlipBack ? '⌂ Dashboard' : '📡 Real-Time Monitor'}</h1>
-      <div class="sub">Paper trading · live · updates every 4s <span id="pulse" class="pulse" title="Last update"></span></div>
-    </div>
+    <!-- Broker chips (status, re-login, Sync) + Theme picker and IST clock — same as the Dashboard.
+         The green dot after the clock is the 4s poll heartbeat (amber = updates stopped). -->
+    ${brokerChips.html({ sessionActive: nseActive })}${brokerChips.themeClockHTML('<span id="pulse" class="pulse" title="Last update — refreshes every 4s"></span>')}
     <div class="rt-ticker">${widgetsOn ? dashboardWidgets.tickerHTML() : ''}${dashboardUI.quickLinksHTML({ skip: ['realtime', 'backtest', 'settings', 'pnlHistory'], demo: require("../utils/demoMode").isDemo() })}</div>
     <div class="top-actions">
       ${!nseActive && strategies.some(s => !s.paperOnly) ? `<button type="button" class="nse-start" id="nse-start" title="Start every enabled paper strategy — same list as the Dashboard's Start All (Paper)" hidden>▶ Start All (Paper)</button>` : ''}
@@ -380,8 +375,6 @@ ${sidebar}
     </div>
   </div>
   <div class="stop-all-note" id="stop-all-note" hidden></div>
-  <!-- Broker chips (status, re-login, Sync) + Theme picker and IST clock — same as the Dashboard. -->
-  <div class="bk-tools">${brokerChips.html({ sessionActive: nseActive })}${brokerChips.themeClockHTML()}</div>
 
   <!-- Capital shortfall alert — filled by /realtime/capital. Entries are REFUSED
        when the pool runs dry; this is how you find out that one was. -->
