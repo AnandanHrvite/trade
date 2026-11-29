@@ -385,7 +385,7 @@ function renderDashboard() {
     .brk-pair .brk-wallet:empty { display:none; }
     .brk-pair .brk-action { padding:3px 8px; font-size:0.7rem; }
     @media (max-width:640px) { .dash-toolbar { flex-direction:column; align-items:stretch; } .dash-toolbar > .dh-links { margin:0; }
-      .brk-pair > .brk-row { flex:1 1 100%; min-height:44px; } .brk-pair .brk-action.login { flex:0 0 auto; min-height:36px; } .brk-pair .brk-action.sync { flex:0 0 auto; min-height:36px; } }
+      .brk-pair > .brk-row { flex:1 1 100%; min-height:44px; } .brk-pair .brk-action.login { flex:0 0 auto; min-height:36px; } .brk-pair .brk-action.sync { flex:0 0 auto; min-height:36px; width:44px; } }
     .page > .dh-h { margin:10px 0 0; }
 
     /* ── BROKER CONNECTIONS — compact single-line rows ── */
@@ -459,7 +459,7 @@ function renderDashboard() {
     .brk-action.re-login { color:var(--muted-1,#8ba1c2); }
     .brk-action.re-login:hover { color:#60a5fa; }
     /* Fixed width so the busy/done label never resizes the chip row. */
-    .brk-action.sync { font-family:inherit; cursor:pointer; background:transparent; border:1px solid currentColor; color:#60a5fa; padding:3px 0 !important; width:5.2em; text-align:center; overflow:hidden; box-sizing:border-box; }
+    .brk-action.sync { font-family:inherit; cursor:pointer; background:transparent; border:1px solid currentColor; color:#60a5fa; padding:3px 0 !important; width:2.4em; text-align:center; overflow:hidden; box-sizing:border-box; }
     .brk-action.sync:hover { filter:brightness(1.2); }
     .brk-action.sync:disabled { opacity:0.6; cursor:wait; }
     :root[data-theme="light"] .brk-action.sync { color:#2563eb; }
@@ -808,6 +808,8 @@ function renderDashboard() {
     @media (min-width:1100px) {
       .dw-top.dw-two > .dash-analytics { height:0; min-height:100%; box-sizing:border-box; display:flex; flex-direction:column; overflow:hidden; }
       .dw-top.dw-two > .dash-analytics > .da-body { flex:1 1 auto; min-height:0; overflow-y:auto; }
+      /* Children keep full height so .da-body scrolls; shrinking them clipped the tables. */
+      .dw-top.dw-two > .dash-analytics > .da-body > * { flex-shrink:0; }
     }
     .da-loading { padding:18px; text-align:center; color:var(--muted-1,#8ba1c2); font-size:0.72rem; }
     .da-day { font-size:0.7rem; font-weight:600; color:var(--dh-muted); }
@@ -904,14 +906,14 @@ ${buildSidebar('dashboard', false)}
     <script>
     // Broker chip Sync — same endpoint as P&L History's "Sync Now".
     async function brkSync(broker, btn){
-      var old = btn.textContent; btn.disabled = true; btn.textContent = '⟳ …';
+      var old = btn.textContent; btn.disabled = true; btn.textContent = '…';
       try {
         var r = await secretFetch('/pnl-history/manual/sync', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ broker: broker }) });
         if (!r) { btn.textContent = old; return; }
         var j = await r.json();
-        if (!j.success) { btn.textContent = '✕ Fail'; btn.title = j.error || 'Sync failed'; alert((broker === 'kite' ? 'Zerodha' : 'Fyers') + ' sync failed: ' + (j.error || 'unknown error')); }
-        else { btn.textContent = '✓ Done'; btn.title = 'Synced: ' + (j.imported || 0) + ' new, ' + (j.updated || 0) + ' updated'; }
-      } catch (e) { btn.textContent = '✕ Fail'; btn.title = e.message; }
+        if (!j.success) { btn.textContent = '✕'; btn.title = j.error || 'Sync failed'; alert((broker === 'kite' ? 'Zerodha' : 'Fyers') + ' sync failed: ' + (j.error || 'unknown error')); }
+        else { btn.textContent = '✓'; btn.title = 'Synced: ' + (j.imported || 0) + ' new, ' + (j.updated || 0) + ' updated'; }
+      } catch (e) { btn.textContent = '✕'; btn.title = e.message; }
       btn.disabled = false;
       setTimeout(function(){ btn.textContent = old; }, 4000);
     }
@@ -954,7 +956,7 @@ ${buildSidebar('dashboard', false)}
         ${zerodhaWalletHtml}
         <span class="brk-status">${zerodhaOk ? 'Connected' : zerodhaConf ? 'Disconnected' : 'Not Configured'}</span>
         ${zerodhaOk
-          ? `<a href="/auth/zerodha/login" class="brk-action re-login">re-login</a><button type="button" class="brk-action sync" onclick="brkSync('kite',this)" title="Pull today's Zerodha trades into P&L History">⟳ Sync</button>`
+          ? `<a href="/auth/zerodha/login" class="brk-action re-login">re-login</a><button type="button" class="brk-action sync" onclick="brkSync('kite',this)" title="Sync — pull today's Zerodha trades into P&L History" aria-label="Sync Zerodha trades">⟳</button>`
           : zerodhaConf
             ? `<a href="/auth/zerodha/login" class="brk-action login zerodha">🔐 Login</a>`
             : `<span class="brk-action muted-hint" title="Set ZERODHA_API_KEY in .env">not set</span>`}
@@ -965,7 +967,7 @@ ${buildSidebar('dashboard', false)}
         ${fyersWalletHtml}
         <span class="brk-status">${fyersOk ? 'Connected' : 'Disconnected'}</span>
         ${fyersOk
-          ? `<a href="/auth/login" class="brk-action re-login">re-login</a><button type="button" class="brk-action sync" onclick="brkSync('fyers',this)" title="Pull today's Fyers trades into P&L History">⟳ Sync</button>`
+          ? `<a href="/auth/login" class="brk-action re-login">re-login</a><button type="button" class="brk-action sync" onclick="brkSync('fyers',this)" title="Sync — pull today's Fyers trades into P&L History" aria-label="Sync Fyers trades">⟳</button>`
           : `<a href="/auth/login" class="brk-action login fyers">🔐 Login</a>`}
       </div>
   </div>`}
