@@ -1164,6 +1164,29 @@ const SETTINGS_SCHEMA = [
     ],
   },
   {
+    section: "MANUAL ST TRACKER — SuperTrend stop for your own Zerodha trades",
+    id: "manual-st",
+    icon: "🎯",
+    nav: "Manual ST Tracker",
+    group: "MANUAL",
+    fields: [
+      { key: "MANUAL_ST_ENABLED", label: "Manual ST Tracker", type: "toggle", effect: EFFECT.INSTANT, default: "false",
+        desc: "Shows the MANUAL menu and starts tracking every NIFTY option you BUY in Kite. Turning it off cancels the safety stops this tracker placed." },
+      { key: "MANUAL_ST_REAL_ORDERS", label: "Place real orders", type: "toggle", effect: EFFECT.INSTANT, default: "false",
+        desc: "Off = dry run: it only logs and Telegrams what it would do. On = it places the safety stop and the SuperTrend exit in your Zerodha account." },
+      { key: "MANUAL_ST_PERIOD", label: "SuperTrend period", type: "number", min: 2, max: 100, step: 1, effect: EFFECT.INSTANT, default: "10",
+        desc: "ATR length of the SuperTrend on the NIFTY 50 spot chart." },
+      { key: "MANUAL_ST_MULTIPLIER", label: "SuperTrend multiplier", type: "number", min: 0.5, max: 10, step: 0.5, effect: EFFECT.INSTANT, default: "3",
+        desc: "ATR multiplier. Exit when a candle CLOSES beyond the line (CE: below, PE: above). If you entered against SuperTrend, it waits until the line turns your way." },
+      { key: "MANUAL_ST_TIMEFRAME", label: "Candle timeframe (min)", type: "select", options: ["1", "3", "5", "15"], effect: EFFECT.INSTANT, default: "3",
+        desc: "NIFTY 50 spot candle size used for SuperTrend." },
+      { key: "MANUAL_ST_SAFETY_SL_PTS", label: "Safety stop (premium pts)", type: "number", min: 1, max: 500, step: 1, effect: EFFECT.INSTANT, default: "30",
+        desc: "Backup stop-loss kept in Kite, this many points below your entry premium. It protects you if this server goes down. Example: buy at ₹120 → stop at ₹90." },
+      { key: "MANUAL_ST_SAFETY_LIMIT_BUFFER", label: "Safety stop limit gap (pts)", type: "number", min: 0.05, max: 100, step: 0.05, effect: EFFECT.INSTANT, default: "5",
+        desc: "Kite does not allow SL-M on options, so the backup is an SL-limit order. Its limit price sits this many points below the trigger (₹90 trigger → ₹85 limit)." },
+    ],
+  },
+  {
     section: "SWING SCANNER — stock screen + manual positional orders",
     icon: "📈",
     nav: "Swing Scanner",
@@ -2860,7 +2883,7 @@ router.get("/", (req, res) => {
   // Server Control has no schema fields but still needs an index entry.
   railItems.push({ group: "System", id: "server-control", icon: "🔄", nav: "Server Control", count: 0 });
 
-  const RAIL_GROUP_ORDER = ["ALL MARKETS", "NIFTY", "STOCKS", "Trading", "System"];
+  const RAIL_GROUP_ORDER = ["ALL MARKETS", "MANUAL", "NIFTY", "STOCKS", "Trading", "System"];
   const railHtml = RAIL_GROUP_ORDER.map(g => {
     const items = railItems.filter(r => r.group === g);
     if (!items.length) return "";

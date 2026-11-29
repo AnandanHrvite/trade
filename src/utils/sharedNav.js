@@ -204,6 +204,9 @@ function buildSidebar(activePage, _unused, isRunning = false, opts = {}) {
   // the one page in this app that can place a REAL order with no dry-run gate,
   // so it should appear because someone switched it on, not by default.
   const showSwingScanner  = (process.env.UI_SHOW_SWING_SCANNER || 'false').toLowerCase() === 'true';
+  // MANUAL — SuperTrend stop for your own Kite trades. Default OFF: it can place
+  // real Zerodha orders (behind its own MANUAL_ST_REAL_ORDERS dry-run gate).
+  const showManualSt      = (process.env.MANUAL_ST_ENABLED || 'false').toLowerCase() === 'true';
 
   // ── Per-strategy submenu toggles ──
   const showEmaRsiStBacktest = (process.env.UI_SHOW_EMA_RSI_ST_BACKTEST || 'false').toLowerCase() === 'true';
@@ -312,6 +315,7 @@ function buildSidebar(activePage, _unused, isRunning = false, opts = {}) {
   // sidebar behaves the same way — one accordion, no ungrouped stragglers.
   const dashboardKeys = ['dashboard', 'backtest', 'allBacktest', 'replay', 'consolidation', 'consolidationReport', 'lossesAnalyzer', 'advisor', 'oi-monitor', 'swingScanner'];
   const systemKeys    = ['tradeLogs', 'tokenSync', 'brokers', 'settings'];
+  const manualKeys    = ['manualSt'];
 
   const isTradingOpen  = tradingKeys.includes(activePage);
   const isBbRsiOpen    = bbRsiKeys.includes(activePage);
@@ -334,6 +338,7 @@ function buildSidebar(activePage, _unused, isRunning = false, opts = {}) {
   const isEarlyBirdOpen = earlyBirdKeys.includes(activePage);
   const isEma9CrossOpen = ema9CrossKeys.includes(activePage);
   const isSystemOpen    = systemKeys.includes(activePage);
+  const isManualOpen    = manualKeys.includes(activePage);
   // Pages that live outside every group (Real-Time monitor, docs, …) used to see
   // the ungrouped top-level links; keep Dashboard open for them so the sidebar is
   // never rendered fully collapsed.
@@ -346,7 +351,7 @@ function buildSidebar(activePage, _unused, isRunning = false, opts = {}) {
     || isGapRunawayOpen || isGapRunawayStkOpen
     || isItm20ScalpOpen
     || isEma9CrossOpen
-    || isEarlyBirdOpen || isSystemOpen;
+    || isEarlyBirdOpen || isSystemOpen || isManualOpen;
   const isDashboardOpen = dashboardKeys.includes(activePage) || !anyGroupOpen;
 
   // Live / Live Harness pages (src/utils/liveRoute.js). Fresh UI_SHOW_*_PAGE
@@ -658,6 +663,12 @@ function buildSidebar(activePage, _unused, isRunning = false, opts = {}) {
       groupId: 'nav-ema9_cross',
       parent: 'nifty',
       items: ema9CrossItems,
+    }] : []),
+    // MANUAL — your own Kite trades; sits after Dashboard, before NIFTY.
+    ...(showManualSt ? [{
+      header: 'MANUAL', collapsible: true, collapsed: !isManualOpen,
+      groupId: 'nav-manual',
+      items: [{ key: 'manualSt', href: '/manual-st', icon: '🎯', label: 'ST Tracker' }],
     }] : []),
     // The underlying parents render here — after Dashboard, before
     // System. Every section carrying a `parent` is nested inside one of them.

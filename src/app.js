@@ -921,6 +921,8 @@ const OPEN_PATHS = [
   "/tracker/status",          // read-only tracker page
   "/tracker/status/data",     // AJAX poll — must be open
   "/tracker/fetch-and-start", // auto-fetch + start (Zerodha read + SAR compute)
+  "/manual-st",               // Manual ST Tracker page — read-only (control is in Settings)
+  "/manual-st/data",          // its AJAX poll — read-only
   "/result",                // read-only results
   "/result/all",
   // Broker-auth + session links. These are plain <a> navigations (and, for
@@ -1276,6 +1278,7 @@ app.use("/ema_rsi_st-backtest",   lazyRouter(() => require("./routes/emaRsiStBac
 app.use("/result",     lazyRouter(() => require("./routes/result")));
 app.use("/ema_rsi_st-paper", require("./routes/emaRsiStPaper"));
 app.use("/tracker",    require("./routes/manualTracker"));
+app.use("/manual-st",  require("./routes/manualSt"));      // ← SuperTrend stop for manual Kite trades
 app.use("/logs",       require("./routes/logs"));       // ← live log viewer
 app.use("/trade-logs", require("./routes/tradeLogs"));  // ← per-trade JSONL viewer + settings checkpoints
 app.use("/mcp-data",   require("./routes/mcpData"));    // ← read-only JSON for the trade-results MCP (all markets)
@@ -2007,6 +2010,10 @@ server.listen(PORT, HOST, () => {
 
   // ── Daily auto-sync of manual Kite trades at 15:35 IST (gated, default off) ─
   manualTradesSyncJob.start();
+
+  // ── Manual ST tracker: SuperTrend stop for your own Kite trades (gated, default off) ─
+  try { require("./utils/manualStTracker").start(); }
+  catch (err) { console.warn(`[MANUAL-ST] start failed: ${err.message}`); }
 
   // ── Daily downloadable data backup snapshot ────────────────────────────────
   try { require("./utils/backupManager").start(); }

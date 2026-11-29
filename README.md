@@ -65,6 +65,7 @@ All strategies run **in parallel** on the same WebSocket — different candle re
 | **Backtest** | The ONE backtest page — pick any strategy × market, dates, candle size, current or custom settings; runs that strategy's own engine; saved runs re-open | Per-strategy | Historical | `/backtest` |
 | **All Backtest** | Unified backtest dashboard (per-strategy stats) | Per-strategy | Historical | `/all-backtest` |
 | **Manual Tracker** | — (trails SL only) | 15-min | Zerodha | `/tracker` |
+| **Manual ST Tracker** | Auto-detects your own NIFTY option buys in Kite; keeps an SL-limit safety stop in Kite and exits on a NIFTY-spot candle close beyond SuperTrend (10,3 default); waits if you entered against ST. Dry-run until `MANUAL_ST_REAL_ORDERS`. Menu: MANUAL | 3-min (Settings) | Zerodha | `/manual-st` |
 | **Simulation** | Any (after-hours) | Configurable | Simulated ticks | `/*/simulate` |
 
 ### Parallel Compatibility
@@ -555,6 +556,7 @@ log, so each session's trades carry the exact config that produced them.
 | `/ema_rsi_st-paper/history` | Past paper sessions (per-session delete + view modal) |
 | `/ema_rsi_st-paper/simulate` | Market scenario simulator |
 | `/tracker/status` | Manual trade tracker |
+| `/manual-st` | Manual ST Tracker — SuperTrend stop for your own Kite trades |
 
 ### BB_RSI
 | URL | Description |

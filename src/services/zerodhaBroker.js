@@ -217,7 +217,9 @@ function convertSymbol(fyersSymbol) {
 // Returns { success, orderId, raw, uncertain? }: uncertain:true means a transport
 // error (timeout / ECONNRESET / 5xx) after the request may have reached Kite —
 // the order MAY be live; callers must treat it as UNKNOWN, not as a rejection.
-async function placeMarketOrder(fyersSymbol, side, qty, orderTag = "ALGO_LIVE", { isFutures = false, isExit = false } = {}) {
+// opts.product — explicit Kite product (e.g. "NRML") for closing a position the
+// user opened themselves; a closing order must carry the position's own product.
+async function placeMarketOrder(fyersSymbol, side, qty, orderTag = "ALGO_LIVE", { isFutures = false, isExit = false, product: productOverride = null } = {}) {
   if (!isAuthenticated()) {
     throw new Error("Zerodha not authenticated. Complete Zerodha login first.");
   }
@@ -225,7 +227,7 @@ async function placeMarketOrder(fyersSymbol, side, qty, orderTag = "ALGO_LIVE", 
   const { exchange, tradingsymbol } = convertSymbol(fyersSymbol);
   const transactionType = side === 1 ? kite.TRANSACTION_TYPE_BUY : kite.TRANSACTION_TYPE_SELL;
   // Options: MIS (intraday) — Futures: NRML (normal, avoids auto-squareoff penalty)
-  const product = isFutures ? kite.PRODUCT_NRML : kite.PRODUCT_MIS;
+  const product = productOverride || (isFutures ? kite.PRODUCT_NRML : kite.PRODUCT_MIS);
   const orderParams = {
     exchange, tradingsymbol,
     transaction_type: transactionType,
@@ -492,6 +494,63 @@ async function getPositions() {
   } catch (err) { console.error("Zerodha getPositions error:", err.message); return { net: [], day: [] }; }
 }
 
+/**
+ * Stop-LIMIT order (Kite "SL"). Kite blocks SL-M on options, so a resting stop
+ * on an option must be SL with a limit price below (sell) / above (buy) the
+ * trigger. Used by the Manual SuperTrend tracker for its safety stop.
+ * Returns { success, orderId, uncertain?, raw }.
+ */
+async function placeStopLimitOrder({ tradingsymbol, exchange = "NFO", side, qty, triggerPrice, limitPrice, product, tag }) {
+  if (!isAuthenticated()) throw new Error("Zerodha not authenticated.");
+  const kite = getKite();
+  const orderParams = {
+    exchange, tradingsymbol,
+    transaction_type: side === 1 ? kite.TRANSACTION_TYPE_BUY : kite.TRANSACTION_TYPE_SELL,
+    quantity:         qty,
+    product,
+    order_type:       kite.ORDER_TYPE_SL,
+    trigger_price:    triggerPrice,
+    price:            limitPrice,
+    validity:         kite.VALIDITY_DAY,
+    tag:              String(tag || "SL").substring(0, 20),
+  };
+  const label = `${orderParams.transaction_type} ${qty} × ${tradingsymbol} SL trig ₹${triggerPrice} lmt ₹${limitPrice} (${product})`;
+  console.log(`[ZerodhaBroker] placeStopLimitOrder: ${label}`);
+  try {
+    const response = await guardedCall("zerodha", () =>
+      withCautiousRetry(() => kite.placeOrder(kite.VARIETY_REGULAR, orderParams), {
+        attempts: 2, baseMs: 200, label: "zerodha.placeSL",
+      }),
+    );
+    if (response && response.order_id) {
+      console.log(`[ZerodhaBroker] SL placed — ${label} | OrderID: ${response.order_id}`);
+      return { success: true, orderId: response.order_id, raw: response };
+    }
+    console.warn(`[ZerodhaBroker] SL FAILED — ${label} | ${JSON.stringify(response).slice(0, 200)}`);
+    return { success: false, orderId: null, raw: response };
+  } catch (err) {
+    const uncertain = isUncertainWriteError(err);
+    console.error(`[ZerodhaBroker] SL EXCEPTION — ${label}: ${err.message}${uncertain ? " (OUTCOME UNKNOWN)" : ""}`);
+    return { success: false, orderId: null, uncertain, raw: { error: err.message } };
+  }
+}
+
+// Strict readers: THROW on failure instead of returning an empty book. A caller
+// that acts on "this position is gone" (cancel its stop) must never mistake an
+// expired token or a failed call for a flat book.
+async function getPositionsStrict() {
+  if (!isAuthenticated()) throw new Error("Zerodha not authenticated");
+  return await guardedCall("zerodha", () =>
+    withRetry(() => getKite().getPositions(), { attempts: safetyConfig().retryReadAttempts, baseMs: safetyConfig().retryBaseMs, label: "zerodha.getPositions" }),
+  );
+}
+async function getOrdersStrict() {
+  if (!isAuthenticated()) throw new Error("Zerodha not authenticated");
+  return await guardedCall("zerodha", () =>
+    withRetry(() => getKite().getOrders(), { attempts: safetyConfig().retryReadAttempts, baseMs: safetyConfig().retryBaseMs, label: "zerodha.getOrders" }),
+  );
+}
+
 async function getFunds() {
   if (!isAuthenticated()) return null;
   try {
@@ -520,7 +579,8 @@ module.exports = {
   isAuthenticated, tokenSavedAt, logout, clearZerodhaToken,
   convertSymbol, placeMarketOrder,
   placeEquityOrder, getEquityLTP,
-  placeSLMOrder, modifySLMOrder, cancelOrder,
+  placeSLMOrder, modifySLMOrder, cancelOrder, placeStopLimitOrder,
   getOrders, getPositions, getFunds, getTrades,
+  getPositionsStrict, getOrdersStrict,
   breakerStatus,
 };
