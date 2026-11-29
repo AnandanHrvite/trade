@@ -26,11 +26,10 @@ function widgetsCSS() {
   @media (min-width:1100px) { .dw-top.dw-two { grid-template-columns:minmax(0,1fr) minmax(0,1.1fr); } }
   .dw-top + .dw-grid { margin-top:10px; }
   .dw-col { display:flex; flex-direction:column; gap:10px; min-width:0; }
-  .dw-col > .dw-mkt { flex:1 1 auto; }
 
   /* Live ticker — sits in the toolbar row left of the quick links. */
   .mk-strip { display:flex; gap:6px; flex:0 1 auto; min-width:0; }
-  .mk-chip { flex:0 0 auto; min-width:0; display:flex; align-items:center; gap:8px; min-height:30px; padding:0 10px; box-sizing:border-box; border-radius:7px; border:1px solid var(--dh-border); background:var(--dh-card); text-decoration:none; }
+  .mk-chip { position:relative; cursor:default; flex:0 0 auto; min-width:0; display:flex; align-items:center; gap:8px; min-height:30px; padding:0 10px; box-sizing:border-box; border-radius:7px; border:1px solid var(--dh-border); background:var(--dh-card); text-decoration:none; }
   .mk-top { display:flex; align-items:center; gap:6px; min-width:0; }
   .mk-l { font-size:0.6rem; font-weight:700; letter-spacing:0.6px; color:var(--dh-muted); white-space:nowrap; }
   .mk-v { font-size:0.8rem; font-weight:700; color:var(--dh-text); font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -38,25 +37,25 @@ function widgetsCSS() {
   .mk-live { width:6px; height:6px; border-radius:50%; background:var(--dh-zero); flex-shrink:0; align-self:center; }
   .mk-live.on { background:var(--dh-pos); animation:dwpulse 1.6s infinite; }
 
-  /* Market card — one column per index. */
-  .mk-grid { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; }
-  .mk-q { background:var(--dh-inset); border:1px solid var(--dh-line); border-radius:8px; padding:8px 10px; min-width:0; display:flex; flex-direction:column; gap:4px; }
-  .mk-q .mk-big { font-size:1.2rem; font-weight:700; color:var(--dh-text); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  /* Hover / tap popover on each ticker chip — open, prev close, day range, VIX regime. */
+  .mk-pop { display:none; position:absolute; top:calc(100% + 6px); left:0; z-index:50; min-width:220px; padding:10px 12px; border-radius:8px; border:1px solid var(--dh-border); background:var(--dh-card); box-shadow:0 8px 24px rgba(0,0,0,0.25); flex-direction:column; gap:6px; }
+  .mk-chip:hover > .mk-pop, .mk-chip:focus-within > .mk-pop, .mk-chip:focus > .mk-pop { display:flex; }
+  .mk-chip:focus-visible { outline:2px solid var(--dh-focus); outline-offset:2px; }
+  .mk-pop:empty { display:none !important; }
   .mk-ohlc { display:grid; grid-template-columns:auto 1fr; gap:2px 8px; font-size:0.68rem; font-variant-numeric:tabular-nums; }
   .mk-ohlc span:nth-child(odd) { color:var(--dh-dim); }
   .mk-ohlc span:nth-child(even) { text-align:right; color:var(--dh-text); }
   .mk-rng { position:relative; height:6px; border-radius:3px; background:linear-gradient(90deg, rgba(239,68,68,0.35), rgba(16,185,129,0.35)); margin:4px 0 0; }
   .mk-rng > i { position:absolute; top:-3px; width:3px; height:12px; border-radius:2px; background:var(--dh-text); transform:translateX(-50%); }
   .mk-rngl { display:flex; justify-content:space-between; font-size:0.6rem; color:var(--dh-dim); font-variant-numeric:tabular-nums; }
-  .mk-qh { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:18px; }
+  .mk-qh { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:18px; font-size:0.64rem; color:var(--dh-dim); }
   .mk-reg { flex-shrink:0; font-size:0.6rem; font-weight:700; letter-spacing:0.5px; padding:2px 7px; border-radius:4px; border:1px solid currentColor; }
-  .mk-msg { font-size:0.72rem; color:var(--dh-dim); padding:10px 4px; text-align:center; }
   @media (max-width:640px) {
     .mk-strip { flex:0 0 auto; width:100%; gap:6px; }
     .mk-chip { flex:1 1 0; flex-direction:column; align-items:stretch; gap:1px; padding:6px 8px; min-height:44px; justify-content:center; }
     .mk-top { flex-wrap:wrap; gap:0 4px; }
     .mk-v { margin-left:0; flex-basis:100%; font-size:0.86rem; }
-    .mk-grid { grid-template-columns:minmax(0,1fr); }
+    .mk-chip:last-child > .mk-pop { left:auto; right:0; }
   }
   .dw-card { background:var(--dh-card); border:1px solid var(--dh-border); border-radius:9px; padding:10px 12px 12px; min-width:0; display:flex; flex-direction:column; }
   .dw-hd { display:flex; align-items:center; gap:8px; padding-bottom:6px; margin-bottom:8px; border-bottom:1px solid var(--dh-line); }
@@ -125,21 +124,14 @@ function perfHTML() {
     <div id="dwKpis" class="dw-kpis"><div class="dw-empty" style="grid-column:1/-1;">Loading…</div></div>
   </section>`;
 }
-function marketHTML() {
-  return `
-  <section class="dw-card dw-mkt" id="dwMkt" aria-label="Market — NIFTY, BANK NIFTY, India VIX">
-    <div class="dw-hd"><span class="dw-t">Market</span><span class="dw-note" id="dwMktNote">—</span></div>
-    <div id="dwMktBody"><div class="mk-msg">Loading prices…</div></div>
-  </section>`;
-}
-// Dashboard: Performance over Market, as one column beside the session table.
+// Dashboard: Performance as one column beside the session table.
 function panelHTML() {
-  return `<div class="dw-col">${perfHTML()}${marketHTML()}</div>`;
+  return `<div class="dw-col">${perfHTML()}</div>`;
 }
 
 // Compact live ticker for the toolbar row (NIFTY · BANK NIFTY · VIX).
 function tickerHTML() {
-  const chip = (k, l) => `<div class="mk-chip" id="mkChip-${k}" title="${l}"><div class="mk-top"><span class="mk-live" id="mkLive-${k}"></span><span class="mk-l">${l}</span><span class="mk-v" id="mkV-${k}">—</span></div><span class="mk-c dh-zero" id="mkC-${k}">&nbsp;</span></div>`;
+  const chip = (k, l) => `<div class="mk-chip" id="mkChip-${k}" tabindex="0" aria-label="${l}"><div class="mk-top"><span class="mk-live" id="mkLive-${k}"></span><span class="mk-l">${l}</span><span class="mk-v" id="mkV-${k}">—</span></div><span class="mk-c dh-zero" id="mkC-${k}">&nbsp;</span><div class="mk-pop" id="mkPop-${k}"></div></div>`;
   return `<div class="mk-strip" id="mkStrip" aria-live="polite">${chip("NIFTY", "NIFTY 50")}${chip("BANKNIFTY", "BANK NIFTY")}${chip("VIX", "INDIA VIX")}</div>`;
 }
 
@@ -542,34 +534,21 @@ function client() {
       v.textContent = q.ok ? px(q.ltp) : '—';
       if (c) { c.textContent = q.ok ? (chg(q) || ' ') : 'no quote'; c.className = 'mk-c ' + (q.ok ? cls(q.ch) : 'dh-zero'); }
       if (l) { l.className = 'mk-live' + (d.open && !d.stale ? ' on' : ''); l.title = d.open && !d.stale ? 'Live' : 'Market closed / last price'; }
+      var p = document.getElementById('mkPop-' + q.key);
+      if (p) p.innerHTML = q.ok ? popHTML(q, d) : '';
     });
   }
-  function paintCard(d) {
-    var body = document.getElementById('dwMktBody'), note = document.getElementById('dwMktNote');
-    if (!body) return;
-    var qs = (d.quotes || []).filter(function (q) { return q.ok; });
-    if (!qs.length) { body.innerHTML = '<div class="mk-msg">' + esc(d.error || 'No prices available') + '</div>'; }
-    else {
-      body.innerHTML = '<div class="mk-grid">' + d.quotes.map(function (q) {
-        if (!q.ok) return '<div class="mk-q"><div class="dw-kl">' + esc(q.label) + '</div><div class="mk-msg">no quote</div></div>';
-        var rngOk = typeof q.high === 'number' && typeof q.low === 'number' && q.high > q.low;
-        var pos = rngOk ? Math.max(0, Math.min(100, 100 * (q.ltp - q.low) / (q.high - q.low))) : 50;
-        var reg = q.key === 'VIX' ? vixRegime(q.ltp, d.vix) : null;
-        return '<div class="mk-q"><div class="mk-qh"><span class="dw-kl">' + esc(q.label) + '</span>'
-          + (reg ? '<span class="mk-reg ' + reg.c + '" title="' + esc(reg.d) + '">' + reg.t + '</span>' : '') + '</div>'
-          + '<div class="mk-big">' + px(q.ltp) + '</div>'
-          + '<div class="mk-c ' + cls(q.ch) + '">' + (chg(q) || '&nbsp;') + '</div>'
-          + '<div class="mk-ohlc"><span>Open</span><span>' + px(q.open) + '</span><span>Prev close</span><span>' + px(q.prevClose) + '</span></div>'
-          + (rngOk ? '<div class="mk-rng" title="Day range — marker is the current price"><i style="left:' + pos.toFixed(1) + '%"></i></div>'
-            + '<div class="mk-rngl"><span>L ' + px(q.low) + '</span><span>H ' + px(q.high) + '</span></div>' : '')
-          + '</div>';
-      }).join('') + '</div>';
-    }
-    if (note) {
-      var when = d.at ? new Date(d.at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
-      note.textContent = d.stale ? 'stale · ' + (d.error || '') : (d.open ? 'live · ' + when : 'market closed · last price');
-      note.className = 'dw-note' + (d.stale || d.success === false ? ' dw-bad' : '');
-    }
+  function popHTML(q, d) {
+    var rngOk = typeof q.high === 'number' && typeof q.low === 'number' && q.high > q.low;
+    var pos = rngOk ? Math.max(0, Math.min(100, 100 * (q.ltp - q.low) / (q.high - q.low))) : 50;
+    var reg = q.key === 'VIX' ? vixRegime(q.ltp, d.vix) : null;
+    var when = d.at ? new Date(d.at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+    var note = d.stale ? 'stale · ' + (d.error || '') : (d.open ? 'live · ' + when : 'market closed · last price');
+    return '<div class="mk-qh"><span>' + esc(note) + '</span>'
+      + (reg ? '<span class="mk-reg ' + reg.c + '" title="' + esc(reg.d) + '">' + reg.t + '</span>' : '') + '</div>'
+      + '<div class="mk-ohlc"><span>Open</span><span>' + px(q.open) + '</span><span>Prev close</span><span>' + px(q.prevClose) + '</span></div>'
+      + (rngOk ? '<div class="mk-rng" title="Day range — marker is the current price"><i style="left:' + pos.toFixed(1) + '%"></i></div>'
+        + '<div class="mk-rngl"><span>L ' + px(q.low) + '</span><span>H ' + px(q.high) + '</span></div>' : '');
   }
   var _mkTimer = null, _mkLast = null;
   function pollMarket() {
@@ -579,19 +558,19 @@ function client() {
       .then(function (d) {
         if (d && d.success === false && _mkLast) d = Object.assign({}, _mkLast, { stale: true, error: d.error });
         else if (d && d.success !== false) _mkLast = d;
-        paintTicker(d); paintCard(d); schedule(d && d.open);
+        paintTicker(d); schedule(d && d.open);
       })
       .catch(function (e) {
         var d = _mkLast ? Object.assign({}, _mkLast, { stale: true, error: (e && e.message) || 'offline' })
                         : { success: false, quotes: [], error: 'Could not load prices' };
-        paintTicker(d); paintCard(d); schedule(false);
+        paintTicker(d); schedule(false);
       });
   }
   function schedule(open) {
     if (_mkTimer) clearTimeout(_mkTimer);
     _mkTimer = setTimeout(pollMarket, open ? 5000 : 60000);
   }
-  if (document.getElementById('mkStrip') || document.getElementById('dwMkt')) {
+  if (document.getElementById('mkStrip')) {
     pollMarket();
     document.addEventListener('visibilitychange', function () { if (!document.hidden) pollMarket(); });
   }
@@ -606,4 +585,4 @@ function widgetsJS(rows) {
   return `window.DW_CFG = ${cfg};\n(${client.toString()})();`;
 }
 
-module.exports = { enabled, widgetsCSS, panelHTML, perfHTML, marketHTML, tickerHTML, gridHTML, widgetsJS };
+module.exports = { enabled, widgetsCSS, panelHTML, perfHTML, tickerHTML, gridHTML, widgetsJS };

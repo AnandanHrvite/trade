@@ -376,7 +376,16 @@ function renderDashboard() {
     .dash-toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
     .dash-toolbar > .dh-filter { margin:0; padding:0; min-width:0; flex:0 1 auto; }
     .dash-toolbar > .dh-links { margin:0 0 0 auto; }
-    @media (max-width:640px) { .dash-toolbar { flex-direction:column; align-items:stretch; } .dash-toolbar > .dh-links { margin:0; } }
+    /* Broker status chips — share the toolbar row with the ticker and links. */
+    .brk-pair { display:flex; gap:6px; flex:0 1 auto; min-width:0; flex-wrap:wrap; }
+    .brk-pair > .brk-row { flex:0 0 auto; flex-wrap:nowrap; min-height:30px; padding:0 10px; gap:8px; border-radius:7px; box-sizing:border-box; }
+    .brk-pair .brk-status { display:none; }
+    .brk-pair .brk-name { font-size:0.76rem !important; }
+    .brk-pair .brk-wallet-remain { font-size:0.8rem; }
+    .brk-pair .brk-wallet:empty { display:none; }
+    .brk-pair .brk-action { padding:3px 8px; font-size:0.7rem; }
+    @media (max-width:640px) { .dash-toolbar { flex-direction:column; align-items:stretch; } .dash-toolbar > .dh-links { margin:0; }
+      .brk-pair > .brk-row { flex:1 1 0; min-height:44px; } .brk-pair .brk-action.login { flex:0 0 auto; min-height:36px; } }
     .page > .dh-h { margin:10px 0 0; }
 
     /* ── BROKER CONNECTIONS — compact single-line rows ── */
@@ -783,6 +792,12 @@ function renderDashboard() {
     .da-badge.post { background:rgba(59,130,246,0.10); color:#60a5fa; border-color:rgba(59,130,246,0.30); }
     .da-sub { font-size:0.66rem; color:var(--muted-1,#8ba1c2); font-family:'IBM Plex Mono',monospace; margin-left:auto; }
     .da-body { display:flex; flex-direction:column; gap:10px; }
+    /* Side by side with Performance: the session card takes Performance's height
+       (height:0 + min-height:100% of the grid row) and scrolls inside. */
+    @media (min-width:1100px) {
+      .dw-top.dw-two > .dash-analytics { height:0; min-height:100%; box-sizing:border-box; display:flex; flex-direction:column; overflow:hidden; }
+      .dw-top.dw-two > .dash-analytics > .da-body { flex:1 1 auto; min-height:0; overflow-y:auto; }
+    }
     .da-loading { padding:18px; text-align:center; color:var(--muted-1,#8ba1c2); font-size:0.72rem; }
     .da-day { font-size:0.7rem; font-weight:600; color:var(--dh-muted); }
     .da-empty { padding:14px 12px; text-align:center; color:var(--muted-1,#8ba1c2); font-size:0.72rem; }
@@ -902,6 +917,28 @@ ${buildSidebar('dashboard', false)}
   <div class="dash-toolbar">
   ${dashboardUI.filterHTML(_dashMarkets)}
   ${widgetsOn ? dashboardWidgets.tickerHTML() : ''}
+  ${anyModeActive ? '' : `<div class="brk-pair">
+      <div class="brk-row ${fyersOk ? 'ok' : 'bad'}" title="Fyers — ${fyersOk ? 'connected' : 'disconnected'}">
+        <span class="brk-dot ${fyersOk ? 'pulse' : ''}"></span>
+        <span class="brk-name">Fyers</span>
+        ${fyersWalletHtml}
+        <span class="brk-status">${fyersOk ? 'Connected' : 'Disconnected'}</span>
+        ${fyersOk
+          ? `<a href="/auth/login" class="brk-action re-login">re-login</a>`
+          : `<a href="/auth/login" class="brk-action login fyers">🔐 Login</a>`}
+      </div>
+      <div class="brk-row ${zerodhaOk ? 'ok blue' : zerodhaConf ? 'bad' : 'muted'}" title="Zerodha — ${zerodhaOk ? 'connected' : zerodhaConf ? 'disconnected' : 'not configured'}">
+        <span class="brk-dot ${zerodhaOk ? 'pulse' : ''}"></span>
+        <span class="brk-name">Zerodha</span>
+        ${zerodhaWalletHtml}
+        <span class="brk-status">${zerodhaOk ? 'Connected' : zerodhaConf ? 'Disconnected' : 'Not Configured'}</span>
+        ${zerodhaOk
+          ? `<a href="/auth/zerodha/login" class="brk-action re-login">re-login</a>`
+          : zerodhaConf
+            ? `<a href="/auth/zerodha/login" class="brk-action login zerodha">🔐 Login</a>`
+            : `<span class="brk-action muted-hint" title="Set ZERODHA_API_KEY in .env">not set</span>`}
+      </div>
+  </div>`}
   ${dashboardUI.quickLinksHTML({ demo: demoMode.isDemo() })}
   </div>
 
@@ -913,26 +950,6 @@ ${buildSidebar('dashboard', false)}
        reachable if it genuinely has to be changed during a session. -->
   ${anyModeActive ? '' : `
   <div class="brokers">
-    <div class="brk-row ${fyersOk ? 'ok' : 'bad'}">
-      <span class="brk-dot ${fyersOk ? 'pulse' : ''}"></span>
-      <span class="brk-name">Fyers</span>
-      ${fyersWalletHtml}
-      <span class="brk-status">${fyersOk ? 'Connected' : 'Disconnected'}</span>
-      ${fyersOk
-        ? `<a href="/auth/login" class="brk-action re-login">re-login →</a>`
-        : `<a href="/auth/login" class="brk-action login fyers">🔐 Login with Fyers</a>`}
-    </div>
-    <div class="brk-row ${zerodhaOk ? 'ok blue' : zerodhaConf ? 'bad' : 'muted'}">
-      <span class="brk-dot ${zerodhaOk ? 'pulse' : ''}"></span>
-      <span class="brk-name">Zerodha</span>
-      ${zerodhaWalletHtml}
-      <span class="brk-status">${zerodhaOk ? 'Connected' : zerodhaConf ? 'Disconnected' : 'Not Configured'}</span>
-      ${zerodhaOk
-        ? `<a href="/auth/zerodha/login" class="brk-action re-login">re-login →</a>`
-        : zerodhaConf
-          ? `<a href="/auth/zerodha/login" class="brk-action login zerodha">🔐 Login with Zerodha</a>`
-          : `<span class="brk-action muted-hint">Set ZERODHA_API_KEY in .env</span>`}
-    </div>
     ${_leaveDay ? '' : `<div class="brk-cfg-strip">
     ${dashExpiryRows.map((r) => `
     <div class="brk-cfg" data-underlying="${r.key}">

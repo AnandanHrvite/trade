@@ -380,7 +380,7 @@ ${cardsHtml}
        when nothing has traded today), market filter above; Daily P&L covers
        the last 10 sessions for context. Same widgets as the Dashboard. -->
   <div class="dh-h"><h2>Session analytics</h2><span class="dh-h-note" id="dw-rt-note">Closed paper trades · market filter above</span></div>
-  <div class="dw-top dw-two">${dashboardWidgets.perfHTML()}${dashboardWidgets.marketHTML()}</div>
+  <div class="dw-top">${dashboardWidgets.perfHTML()}</div>
   ${dashboardWidgets.gridHTML({ head: false, cols4: true, dailyTitle: 'Daily P&amp;L · last 10 sessions',
       only: ['dwDD', 'dwHour', 'dwBoard', 'dwRecent', 'dwDaily', 'dwSide', 'dwExit', 'dwHealth'] })}` : ''}
 
