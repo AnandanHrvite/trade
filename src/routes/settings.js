@@ -1218,6 +1218,7 @@ const SETTINGS_SCHEMA = [
       { key: "UI_SHOW_ALL_BACKTEST",   label: "Show All Backtest",         type: "toggle", effect: EFFECT.INSTANT, desc: "Show the all-strategy Backtest menu.", default: "false" },
       { key: "UI_SHOW_REALTIME",       label: "Real-Time on Dashboard",    type: "toggle", effect: EFFECT.INSTANT, desc: "Auto-show the Real-Time monitor while a session runs.", default: "true" },
       { key: "UI_DASHBOARD_ANALYTICS_PANEL", label: "Dashboard analytics panel", type: "toggle", effect: EFFECT.INSTANT, desc: "Show the analytics panel on the Dashboard.", default: "true" },
+      { key: "UI_DASHBOARD_WIDGETS", label: "Dashboard trading widgets", type: "toggle", effect: EFFECT.INSTANT, desc: "Show the Performance panel (win rate, profit factor, drawdown…) and the trading-analytics widgets (daily P&L, drawdown, leaderboard, recent trades, hour/weekday, CE vs PE, exit reasons, system health) on the Dashboard.", default: "true" },
       { key: "UI_SHOW_REPLAY",         label: "Show Replay",               type: "toggle", effect: EFFECT.INSTANT, desc: "Show the Replay menu.", default: "false" },
       { key: "UI_SHOW_PAPER_HISTORY",  label: "Show Paper Traded History", type: "toggle", effect: EFFECT.INSTANT, desc: "Show the Paper Traded History menu.", default: "true" },
       { key: "UI_SHOW_EDGE_ANALYTICS", label: "Show Consolidation Report", type: "toggle", effect: EFFECT.INSTANT, desc: "Show the Consolidation Report menu.", default: "true" },

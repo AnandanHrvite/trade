@@ -73,6 +73,8 @@ function renderDashboard() {
   const ema9CrossMode        = sharedSocketState.getEma9CrossMode ? sharedSocketState.getEma9CrossMode() : null;
   const ema9CrossModeOn      = (process.env.EMA9_CROSS_MODE_ENABLED || 'true').toLowerCase() === 'true';
   const analyticsPanelOn = (process.env.UI_DASHBOARD_ANALYTICS_PANEL || 'true').toLowerCase() === 'true';
+  const dashboardWidgets = require("../utils/dashboardWidgets");
+  const widgetsOn = dashboardWidgets.enabled();
   // Every strategy and running (strategy, market) pair switched ON, market by
   // market (utils/dashboardModel.js — registry × pairs, never hand-typed). Each
   // section below — hero chips, market filter, today's table, P&L charts,
@@ -378,6 +380,7 @@ function renderDashboard() {
 
     ${sidebarCSS()}
     ${dashboardUI.dashCSS()}
+    ${widgetsOn ? dashboardWidgets.widgetsCSS() : ''}
 
     /* ── PAGE WRAPPER ── */
     .page { padding:14px max(20px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); display:flex; flex-direction:column; gap:8px; }
@@ -969,6 +972,7 @@ ${buildSidebar('dashboard', false)}
        nothing trades today. Expiry is still editable in Settings. -->
   ${_leaveDay ? '' : dashboardUI.heroHTML(_dashMarkets, { sub: 'Loading…' })}
 
+  <div class="dw-top${analyticsPanelOn && widgetsOn ? ' dw-two' : ''}">
   ${analyticsPanelOn ? `
   <!-- ② TODAY SO FAR (market open) / LAST SESSION (closed) — every strategy,
        grouped by market with a subtotal on each market row and a grand TOTAL. -->
@@ -981,11 +985,14 @@ ${buildSidebar('dashboard', false)}
       <div class="da-loading">Loading…</div>
     </div>
   </section>` : ''}
+  ${widgetsOn ? dashboardWidgets.panelHTML() : ''}
+  </div>
 
   <!-- ⑤ P&L OVER TIME — the top-bar Range applies. A strategy's card shows only
        when it traded in the range (see _renderModuleChart). -->
   <div class="dh-h"><h2>P&amp;L over time</h2><span class="dh-h-note" id="dash-range-note">Paper trades · uses the Range above</span></div>
   ${cumCardBelow}
+  ${widgetsOn ? dashboardWidgets.gridHTML() : ''}
   ${_dashMarkets.map((g) => `
   <section class="mm-mkt" data-dh-market="${g.key}" id="mm-mkt-${g.key}">
     <div class="dh-mhead">${g.label}</div>
@@ -1011,6 +1018,7 @@ ${modalJS()}
 ${expiryHolidayModalJS()}
 ${dateRangeJS()}
 ${dashboardUI.dashClientJS()}
+${widgetsOn ? dashboardWidgets.widgetsJS(_dashRows) : ''}
 // Market of every enabled row (trade.mode → market group) and the market list
 // the filter offers — both derived server-side from registry × pairs.
 var DASH_MARKETS = ${JSON.stringify(_dashMarkets)};
@@ -1518,6 +1526,7 @@ function _renderDashTotal(){
   if (_dcChart) { _dcChart.destroy(); _dcChart = null; }
   _dcChart = _renderDashCumChart('dashCumChart', 'dashCumEmpty', trades);
   _updateChartStats('dash-cum-stats', trades);
+  if (typeof window.dwRender === 'function') window.dwRender(trades);
 }
 
 // The login cookie can lapse while a tab sits open (or a cached page is shown), so a tab outlives
