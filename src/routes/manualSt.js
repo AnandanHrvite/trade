@@ -34,7 +34,7 @@ router.get("/", (req, res) => {
     body { font-family:'IBM Plex Sans',sans-serif; background:#080c14; color:#c8d8f0; overflow-x:hidden; }
     ${sidebarCSS()}
     ${modalCSS()}
-    .wrap { padding:16px 20px 40px; padding-bottom:calc(40px + env(safe-area-inset-bottom)); max-width:1100px; }
+    .wrap { padding:16px 20px 40px; padding-bottom:calc(40px + env(safe-area-inset-bottom)); width:100%; min-width:0; }
     h1 { font-size:1.05rem; font-weight:700; margin-bottom:2px; }
     .sub { font-size:0.72rem; color:#6d85a8; margin-bottom:14px; line-height:1.5; }
     .banner { border-radius:6px; padding:9px 13px; font-size:0.74rem; line-height:1.5; margin-bottom:12px; }
@@ -58,10 +58,10 @@ router.get("/", (req, res) => {
     .log div { font-family:'IBM Plex Mono',monospace; font-size:0.7rem; padding:3px 0; border-bottom:1px solid #0f1a2c; line-height:1.4; overflow-wrap:anywhere; }
     .closed div { font-size:0.74rem; padding:6px 0; border-bottom:1px solid #0f1a2c; overflow-wrap:anywhere; }
     .chart-box { position:relative; background:#0a0f1c; border:1px solid #16233a; border-radius:8px; overflow:hidden; }
-    #chart { width:100%; height:380px; }
+    #chart { width:100%; height:clamp(300px, 55vh, 640px); }
     .chart-msg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:0.76rem; color:#6d85a8; pointer-events:none; text-align:center; padding:12px; }
     .chart-msg.hide { display:none; }
-    @media (max-width:480px) { #chart { height:290px; } }
+    @media (max-width:480px) { #chart { height:clamp(260px, 45vh, 360px); } }
     a.btn { display:inline-flex; align-items:center; min-height:44px; padding:0 16px; border-radius:8px; border:1px solid #3b82f6; color:#60a5fa; text-decoration:none; font-size:0.8rem; font-weight:600; }
     @media (max-width:480px) { .wrap { padding:12px 12px 32px; } .grid { grid-template-columns:1fr 1fr; } }
   </style>
