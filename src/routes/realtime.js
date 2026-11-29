@@ -35,6 +35,7 @@ const { resolveTheme } = require("../utils/theme");
 const dashboardModel = require("../utils/dashboardModel");
 const dashboardUI    = require("../utils/dashboardUI");
 const dashboardWidgets = require("../utils/dashboardWidgets");
+const brokerChips = require("../utils/brokerChips");
 const STRATEGY_DEFS = dashboardModel.allRows().map(r => ({
   key: r.key, label: r.label, title: r.title, market: r.market, accent: r.accent,
   paperPrefix: r.paperPrefix, hasDayLog: r.hasDayLog, modeFlag: r.modeFlag, defaultOff: !r.defaultOn,
@@ -195,6 +196,7 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
   ${modalCSS()}
   ${dashboardUI.dashCSS()}
   ${widgetsOn ? dashboardWidgets.widgetsCSS() : ''}
+  ${brokerChips.css()}
   /* Live NIFTY / BANK NIFTY / VIX (/api/market-snapshot) sits in the title bar, right of the title. */
   .rt-ticker { margin:0 0 0 auto; display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; min-width:0; }
   .rt-ticker:empty { display:none; }
@@ -378,6 +380,8 @@ ${sidebar}
     </div>
   </div>
   <div class="stop-all-note" id="stop-all-note" hidden></div>
+  <!-- Broker chips (status, re-login, Sync) + Theme picker and IST clock — same as the Dashboard. -->
+  <div class="bk-tools">${brokerChips.html({ sessionActive: nseActive })}${brokerChips.themeClockHTML()}</div>
 
   <!-- Capital shortfall alert — filled by /realtime/capital. Entries are REFUSED
        when the pool runs dry; this is how you find out that one was. -->
@@ -422,6 +426,7 @@ ${cardsHtml}
 <script>
 ${modalJS()}
 ${dashboardUI.dashClientJS()}
+${brokerChips.js()}
 ${widgetsOn ? dashboardWidgets.widgetsJS(strategies) : ''}
 const STRATEGY_KEYS    = ${strategyOrder};
 const ENDPOINTS        = ${endpointsJson};
@@ -812,6 +817,13 @@ function renderPools(d) {
     set('wallet-delta-'  + p.id, (q.realized >= 0 ? '▲ ' : '▼ ') + fmtINR(Math.abs(q.realized)), 'w-delta ' + cls(q.realized));
     set('wallet-used-'   + p.id, 'In use ' + fmtINR(q.blocked));
     set('wallet-pool-'   + p.id, 'Pool ' + fmtINR(q.base + q.realized));
+  }
+  // Fyers broker chip (utils/brokerChips.js) — same pool, same numbers.
+  const fq = pools.fyers;
+  if (fq) {
+    set('bk-remain-fyers', fmtINR(Math.round(fq.available)));
+    set('bk-base-fyers', fmtINR(Math.round(fq.base)));
+    set('bk-pnl-fyers', (fq.realized > 0 ? '▲ ' : fq.realized < 0 ? '▼ ' : '') + fmtINR(Math.round(Math.abs(fq.realized))), fq.realized > 0 ? 'pos' : fq.realized < 0 ? 'neg' : 'zero');
   }
 }
 
