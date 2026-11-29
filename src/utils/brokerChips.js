@@ -30,7 +30,7 @@ function css() {
   .bk-act.login.fyers { background:#0d3a18; border-color:#1a6030; } .bk-act.login.zerodha { background:#1a4a8a; border-color:#2a6aaa; }
   .bk-act.sync { font-family:inherit; cursor:pointer; background:transparent; border:1px solid currentColor; color:#60a5fa; padding:3px 0; width:2.4em; text-align:center; box-sizing:border-box; }
   .bk-act.sync:disabled { opacity:0.6; cursor:wait; }
-  .bk-right { display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; }
+  .bk-right { display:flex; align-items:center; gap:8px 10px; flex-wrap:wrap; }
   .bk-theme { display:inline-flex; align-items:center; gap:6px; }
   .bk-theme label { font-size:0.58rem; text-transform:uppercase; letter-spacing:1px; color:#6d85a8; font-family:'IBM Plex Mono',monospace; }
   .bk-theme select { background:#07111f; border:1px solid #1a2236; color:#e0eaf8; padding:5px 8px; border-radius:4px; font-family:'IBM Plex Mono',monospace; font-size:0.7rem; }
@@ -101,7 +101,7 @@ function themeClockHTML(after = '') {
 function js() {
   return `
 (function(){var el=document.getElementById('bkClock');if(!el)return;
-  var f=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true});
+  var f=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true});
   function t(){el.textContent=f.format(new Date())+' IST';}t();setInterval(t,1000);})();
 async function bkSync(broker, btn){
   var old = btn.textContent; btn.disabled = true; btn.textContent = '…';

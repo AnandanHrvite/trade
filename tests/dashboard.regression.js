@@ -155,7 +155,8 @@ check("Real-Time Monitor: every card keeps Copy Day Log / Open Status / Exit Tra
     assert.ok(rtHtml.includes(`id="exit-${r.key}" onclick="exitPosition('${r.key}', this)"`), r.key);
     if (r.hasDayLog) assert.ok(rtHtml.includes(`id="copy-${r.key}" onclick="copyDayLog('${r.key}', this)"`), r.key);
   }
-  assert.ok(rtHtml.includes('id="stop-nse"') && rtHtml.includes("🛑 Stop All"));
+  // Short "🛑 Stop" label so it fits the title bar; the tooltip/aria-label still say Stop All.
+  assert.ok(rtHtml.includes('id="stop-nse"') && rtHtml.includes("🛑 Stop<") && rtHtml.includes('aria-label="Stop all paper strategies"'));
 });
 
 check("Dashboard: P&L chart cards grouped by market, one per enabled row", () => {

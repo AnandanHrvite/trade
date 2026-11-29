@@ -90,6 +90,12 @@ function renderPage({ sidebarKey = "realtime", autoFlipBack = false } = {}) {
   // When nothing runs this page can still start the paper roster (the
   // Dashboard's button is not reachable from here).
   const nseActive     = sharedSocketState.isAnyActive();
+  // Same rule as the client's renderNseStart(): after the 15:30 close (and on
+  // weekends) Stop All is hidden while nothing runs. Applied on first paint too,
+  // so it does not flash into the title bar until the first poll hides it.
+  const _ist = new Date(Date.now() + 19800000);
+  const _istMins = _ist.getUTCHours() * 60 + _ist.getUTCMinutes();
+  const stopHidden = !nseActive && !(_ist.getUTCDay() !== 0 && _ist.getUTCDay() !== 6 && _istMins < 15 * 60 + 30);
   // Same Settings toggle as the Dashboard's widgets (UI_DASHBOARD_WIDGETS).
   const widgetsOn     = dashboardWidgets.enabled();
 
@@ -206,10 +212,13 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
   :root[data-theme="light"] body { background:#f4f6f9; color:#1e293b; }
   .main-content { padding:20px max(24px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
   @media(max-width:768px){ .main-content { padding:12px max(16px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); } }
-  .top-bar { display:flex; align-items:center; justify-content:space-between; gap:10px 16px; margin-bottom:12px; flex-wrap:wrap; }
+  .top-bar { display:flex; align-items:center; justify-content:space-between; gap:8px 10px; margin-bottom:12px; flex-wrap:wrap; }
 
   /* Stop All — the panic button. */
-  .top-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  /* Short labels and 30px tall on desktop so they fit the title-bar row; 44px tap height on phones. */
+  .top-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .top-actions > button { min-height:30px !important; padding:0 10px !important; font-size:0.74rem !important; border-radius:7px !important; white-space:nowrap; }
+  @media (max-width:640px) { .top-actions > button { min-height:44px !important; } }
   .stop-all { background:#7f1d1d; border:1px solid #b91c1c; color:#fee2e2; font-size:0.82rem; font-weight:700; letter-spacing:0.4px; padding:0 16px; min-height:44px; border-radius:8px; cursor:pointer; transition:all 0.15s; }
   .stop-all:hover:not(:disabled) { background:#b91c1c; color:#fff; }
   .stop-all:disabled { opacity:0.6; cursor:default; }
@@ -370,8 +379,8 @@ ${sidebar}
     ${brokerChips.html({ sessionActive: nseActive })}${brokerChips.themeClockHTML('<span id="pulse" class="pulse" title="Last update — refreshes every 4s"></span>')}
     <div class="rt-ticker">${widgetsOn ? dashboardWidgets.tickerHTML() : ''}${dashboardUI.quickLinksHTML({ skip: ['realtime', 'backtest', 'settings', 'pnlHistory'], demo: require("../utils/demoMode").isDemo() })}</div>
     <div class="top-actions">
-      ${!nseActive && strategies.some(s => !s.paperOnly) ? `<button type="button" class="nse-start" id="nse-start" title="Start every enabled paper strategy — same list as the Dashboard's Start All (Paper)" hidden>▶ Start All (Paper)</button>` : ''}
-      ${strategies.some(s => !s.paperOnly) ? `<button type="button" class="stop-all" id="stop-nse" title="Stop every paper strategy on every market and square off open positions">🛑 Stop All</button>` : ''}
+      ${!nseActive && strategies.some(s => !s.paperOnly) ? `<button type="button" class="nse-start" id="nse-start" title="Start All (Paper) — start every enabled paper strategy, same list as the Dashboard's Start All (Paper)" aria-label="Start all paper strategies" hidden>▶ Start</button>` : ''}
+      ${strategies.some(s => !s.paperOnly) ? `<button type="button" class="stop-all" id="stop-nse" title="Stop All — stop every paper strategy on every market and square off open positions" aria-label="Stop all paper strategies"${stopHidden ? ' hidden' : ''}>🛑 Stop</button>` : ''}
     </div>
   </div>
   <div class="stop-all-note" id="stop-all-note" hidden></div>
@@ -908,7 +917,7 @@ async function poll() {
 // Two clicks: the first arms, the second fires — a stray click on a phone must
 // not be able to flatten the book.
 const STOP_SCOPES = {
-  nse: { btnId: 'stop-nse', label: '🛑 Stop All',     name: 'Stop All',
+  nse: { btnId: 'stop-nse', label: '🛑 Stop',         name: 'Stop All',
          what: 'every paper strategy on <b>every market</b>',
          none: 'no paper strategy is running',
          has: t => PAPER_ONLY.indexOf(t.key) === -1 },
@@ -943,7 +952,7 @@ async function stopScope(scope) {
     disarmStop();         // the other button may be armed — only one at a time
     stopArmed = scope;
     btn.classList.add('armed');
-    btn.textContent = '🛑 Click again to confirm';
+    btn.textContent = '🛑 Confirm?';
     stopNote('This stops ' + sc.what + ', and squares off any open position. Click ' + sc.name + ' again within 6s to confirm.');
     stopArmTimer = setTimeout(() => { disarmStop(); stopNote(''); }, 6000);
     return;
@@ -1041,7 +1050,7 @@ async function startAllNse() {
   const btn = document.getElementById('nse-start');
   if (!btn || nseBusy) return;
   nseBusy = true;
-  btn.disabled = true; btn.textContent = '⏳ Checking strategies…';
+  btn.disabled = true; btn.textContent = '⏳ Checking…';
   const ok = [], bad = [];
   try {
     // The same roster the Dashboard's button starts from.
@@ -1066,7 +1075,7 @@ async function startAllNse() {
     await showAlert({ icon:'⚠️', title:'Start All (Paper)', message:(e && e.message) || 'Request failed' });
   } finally {
     nseBusy = false;
-    btn.disabled = false; btn.textContent = '▶ Start All (Paper)';
+    btn.disabled = false; btn.textContent = '▶ Start';
     // Reload so the NSE cards, toggle state and this button all reflect the
     // new session.
     if (ok.length) location.reload(); else poll();
