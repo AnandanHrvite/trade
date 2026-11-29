@@ -2976,6 +2976,9 @@ module.exports = router;
 // paper-only trade set + counting as this page (no parallel source list) —
 // keeps the two from drifting. See consolidatedEodReporter.js.
 module.exports.loadAllTrades = loadAllTrades;
+// Trade-file names of the strategies switched ON — utils/capitalPool counts only
+// these, so the paper money pool adds up the same P&L this page shows.
+module.exports.enabledTradeFiles = () => new Set(enabledSources().map((src) => path.basename(src.file)));
 // The consolidated page's own set (enabled + retired copy books, annotated) —
 // exported for tests/consolidation.regression.js.
 module.exports.loadConsolidatedTrades = loadConsolidatedTrades;

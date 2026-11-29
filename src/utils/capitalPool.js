@@ -250,11 +250,23 @@ function blockedFor(key) {
  * @returns {{broker:string, base:number, realized:number, blocked:number,
  *            available:number, positions:Array}}
  */
+// Trade files of the strategies switched ON in Settings — the same set the
+// Consolidation page and the Dashboard P&L add up, so the pool shows the same
+// profit. A switched-off strategy can't trade, so its old P&L stays out too.
+// null = could not tell → count everything (fail open).
+function _enabledFiles() {
+  try { return require("../routes/consolidation").enabledTradeFiles(); } catch (_) { return null; }
+}
+
 function getPool(broker = POOL) {
   const base = baseCapital();
   let realized = 0, blocked = 0;
   const positions = [];
+  const on = _enabledFiles();
   for (const [key, def] of Object.entries(STRATEGIES)) {
+    // An open position is always counted, even if its strategy was just switched off.
+    const s0 = _live.get(key);
+    if (on && !on.has(def.file) && !(s0 && _sumBlocks(s0) > 0)) continue;
     realized += realizedFor(key);
     const s = _live.get(key);
     if (!s) continue;
