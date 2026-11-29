@@ -440,7 +440,7 @@ The engine falls back to one value; a status panel or log banner prints another.
 | `TDS_MODE_ENABLED` | toggle | `true` | Show the Trend Day Scalp menu and settings. |
 | `TREND_PB_MODE_ENABLED` | toggle | `true` | Show the Trend Pullback menu and settings. |
 | `UI_DASHBOARD_ANALYTICS_PANEL` | toggle | `true` | Show the analytics panel on the Dashboard. |
-| `UI_DASHBOARD_WIDGETS` | toggle | `true` | Show the Performance panel (win rate, profit factor, drawdown…) and the trading-analytics widgets (daily P&L, drawdown, leaderboard, recent trades, hour/weekday, CE vs PE, exit reasons, system health) on the Dashboard. |
+| `UI_DASHBOARD_WIDGETS` | toggle | `true` | Show the live NIFTY / BANK NIFTY / VIX ticker, the Market and Performance panels (win rate, profit factor, drawdown…) and the trading-analytics widgets (daily P&L, drawdown, leaderboard, recent trades, hour/weekday, CE vs PE, exit reasons, system health) on the Dashboard and the Real-Time Monitor. |
 | `UI_SHOW_ADVISOR` | toggle | `true` | Show the Settings Advisor menu. |
 | `UI_SHOW_ALL_BACKTEST` | toggle | `false` | Show the all-strategy Backtest menu. |
 | `UI_SHOW_BACKTEST_PAGE` | toggle | `true` | Show the Backtest button on the Dashboard — the one backtest page: pick any strategy and market, a date range and current or custom settings. |

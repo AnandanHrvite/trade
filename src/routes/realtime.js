@@ -34,6 +34,7 @@ const { resolveTheme } = require("../utils/theme");
 // Copy Day Log button (TREND_PB has cumulative JSONL only).
 const dashboardModel = require("../utils/dashboardModel");
 const dashboardUI    = require("../utils/dashboardUI");
+const dashboardWidgets = require("../utils/dashboardWidgets");
 const STRATEGY_DEFS = dashboardModel.allRows().map(r => ({
   key: r.key, label: r.label, title: r.title, market: r.market, accent: r.accent,
   paperPrefix: r.paperPrefix, hasDayLog: r.hasDayLog, modeFlag: r.modeFlag, defaultOff: !r.defaultOn,
@@ -92,6 +93,8 @@ function renderPage({ sidebarKey = "realtime", autoFlipBack = false } = {}) {
   // When nothing runs this page can still start the paper roster (the
   // Dashboard's button is not reachable from here).
   const nseActive     = sharedSocketState.isAnyActive();
+  // Same Settings toggle as the Dashboard's widgets (UI_DASHBOARD_WIDGETS).
+  const widgetsOn     = dashboardWidgets.enabled();
 
   const endpointsJson = JSON.stringify({
     PAPER: Object.fromEntries(strategies.map(s => [s.key, s.paperPrefix + '/status/data'])),
@@ -191,11 +194,15 @@ function renderPage({ sidebarKey = "realtime", autoFlipBack = false } = {}) {
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Real-Time Monitor</title>
 ${faviconLink()}
+${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>' : ''}
 <script>(function(){ if ('${resolveTheme()}' === 'light') document.documentElement.setAttribute('data-theme', 'light'); })();</script>
 <style>
   ${sidebarCSS()}
   ${modalCSS()}
   ${dashboardUI.dashCSS()}
+  ${widgetsOn ? dashboardWidgets.widgetsCSS() : ''}
+  .rt-ticker { margin:0 0 12px; display:flex; }
+  .rt-ticker > .mk-strip { flex:1 1 auto; }
   body { margin:0; background:#040c18; color:#e0eaf8; font-family:'Segoe UI',-apple-system,sans-serif; }
   :root[data-theme="light"] body { background:#f4f6f9; color:#1e293b; }
   .main-content { padding:20px max(24px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
@@ -363,6 +370,9 @@ ${sidebar}
        when the pool runs dry; this is how you find out that one was. -->
   <div class="cap-alert" id="cap-alert" hidden></div>
 
+  ${widgetsOn ? `<!-- Live NIFTY / BANK NIFTY / VIX (/api/market-snapshot). -->
+  <div class="rt-ticker">${dashboardWidgets.tickerHTML()}</div>` : ''}
+
   <!-- ① Today's P&L — open + closed, every enabled strategy; one chip per market. -->
   ${dashboardUI.heroHTML(marketGroups, { sub: 'Waiting for the first update…' })}
   ${dashboardUI.filterHTML(marketGroups)}
@@ -379,6 +389,14 @@ ${cardsHtml}
   <div class="dh-h"><h2>Today by market</h2><span class="dh-h-note">Open + closed P&amp;L</span></div>
   <div id="rollup-body"><div class="dh-sum-empty">Loading…</div></div>
 
+  ${widgetsOn ? `<!-- ③b Session analytics — today's closed paper trades (the last session
+       when nothing has traded today), market filter above; Daily P&L covers
+       the last 10 sessions for context. Same widgets as the Dashboard. -->
+  <div class="dh-h"><h2>Session analytics</h2><span class="dh-h-note" id="dw-rt-note">Closed paper trades · market filter above</span></div>
+  <div class="dw-top dw-two">${dashboardWidgets.perfHTML()}${dashboardWidgets.marketHTML()}</div>
+  ${dashboardWidgets.gridHTML({ head: false, cols4: true, dailyTitle: 'Daily P&amp;L · last 10 sessions',
+      only: ['dwDD', 'dwHour', 'dwBoard', 'dwRecent', 'dwDaily', 'dwSide', 'dwExit', 'dwHealth'] })}` : ''}
+
   <!-- ④ Broker money — after the close (hidden during market hours). Numbers
        come from /realtime/capital, so they include what open positions hold. -->
   ${pools.length ? `<div class="dh-h" id="wallets-h"><h2>Broker money (paper)</h2></div>\n  <div class="wallets" id="wallets">\n${walletsHtml}\n  </div>` : ''}
@@ -389,6 +407,7 @@ ${cardsHtml}
 <script>
 ${modalJS()}
 ${dashboardUI.dashClientJS()}
+${widgetsOn ? dashboardWidgets.widgetsJS(strategies) : ''}
 const STRATEGY_KEYS    = ${strategyOrder};
 const ENDPOINTS        = ${endpointsJson};
 const STATUS_PAGES     = ${statusPagesJson};
@@ -1169,7 +1188,45 @@ async function copyDayLog(strategy, btn) {
 }
 
 updateOpenLinks();
-dhMarketInit(MARKETS.map(m => m.key), () => { renderCardsEmpty(); renderRollup(lastAll); });
+dhMarketInit(MARKETS.map(m => m.key), () => { renderCardsEmpty(); renderRollup(lastAll); if (window._dwRepaint) window._dwRepaint(); });
+
+// ── Session analytics widgets — closed paper trades, re-read every 60 s ──────
+// Today's trades, or the last session's when nothing has closed today, so a
+// quiet morning or a weekend still shows the most recent day rather than zeros.
+// A failed fetch keeps the last good list on screen.
+(function () {
+  if (typeof window.dwRender !== 'function') return;
+  let all = null;
+  const istToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const inMkt = (t) => { const m = dhMarket(); return m === 'ALL' || MARKET_OF[String((t && t.mode) || '').toUpperCase()] === m; };
+  function paint() {
+    if (!all) return;
+    const trades = all.filter(inMkt);
+    const today = istToday();
+    const dates = Array.from(new Set(trades.map(t => t.date).filter(Boolean))).sort();
+    const day = dates.indexOf(today) >= 0 ? today : (dates[dates.length - 1] || today);
+    const sess = trades.filter(t => t.date === day);
+    const from = dates.slice(-10)[0];
+    const daily = from ? trades.filter(t => t.date >= from) : [];
+    const dm = day.split('-').reverse().slice(0, 2).join('/');
+    window.dwRender(sess, { note: day === today ? 'Today · paper' : 'Last session ' + dm + ' · paper', daily });
+    const n = document.getElementById('dw-rt-note');
+    if (n) n.textContent = (day === today ? 'Today' : 'Last session ' + dm) + ' · closed paper trades · market filter above';
+  }
+  async function load() {
+    if (document.hidden) return;
+    try {
+      const r = await fetch('/consolidation/data?enabledOnly=1', { cache: 'no-store' });
+      if (r.ok) { const d = await r.json(); if (d && Array.isArray(d.trades)) all = d.trades; }
+    } catch (_) { /* keep the last good list */ }
+    if (!all) all = [];
+    paint();
+  }
+  window._dwRepaint = paint;
+  load();
+  setInterval(load, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+})();
 poll();
 // Background tabs skip the ~16-call fan-out; one catch-up poll when the tab is shown again.
 function pollIfVisible() { if (!document.hidden) poll(); }

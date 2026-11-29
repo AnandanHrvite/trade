@@ -24,6 +24,7 @@ function widgetsCSS() {
   /* Session table + KPI panel side by side on wide screens. */
   .dw-top { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; align-items:stretch; }
   @media (min-width:1100px) { .dw-top.dw-two { grid-template-columns:minmax(0,1fr) minmax(0,1.1fr); } }
+  .dw-top + .dw-grid { margin-top:10px; }
   .dw-col { display:flex; flex-direction:column; gap:10px; min-width:0; }
   .dw-col > .dw-mkt { flex:1 1 auto; }
 
@@ -35,7 +36,7 @@ function widgetsCSS() {
   .mk-v { font-size:0.92rem; font-weight:700; color:var(--dh-text); font-variant-numeric:tabular-nums; white-space:nowrap; margin-left:auto; }
   .mk-c { font-size:0.66rem; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .mk-live { width:6px; height:6px; border-radius:50%; background:var(--dh-zero); flex-shrink:0; align-self:center; }
-  .mk-live.on { background:var(--dh-pos); animation:pulse 1.6s infinite; }
+  .mk-live.on { background:var(--dh-pos); animation:dwpulse 1.6s infinite; }
 
   /* Market card — one column per index. */
   .mk-grid { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; }
@@ -73,7 +74,11 @@ function widgetsCSS() {
   /* Widget grid — 3 across on desktop, 2 on laptop/tablet, 1 on phones. */
   .dw-grid { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; }
   @media (max-width:1279px) { .dw-grid { grid-template-columns:repeat(2, minmax(0,1fr)); } }
-  @media (max-width:760px)  { .dw-grid { grid-template-columns:minmax(0,1fr); } }
+  @media (min-width:1280px) { .dw-grid.dw-grid-4 { grid-template-columns:repeat(4, minmax(0,1fr)); } }
+  @media (max-width:760px)  { .dw-grid, .dw-grid.dw-grid-4 { grid-template-columns:minmax(0,1fr); } }
+  .dw-link { font-size:0.66rem; font-weight:600; color:var(--dh-blue); text-decoration:none; padding:3px 8px; border:1px solid var(--dh-border); border-radius:5px; font-family:inherit; }
+  .dw-link:hover { border-color:var(--dh-focus); }
+  @keyframes dwpulse { 0%,100% { opacity:1; } 50% { opacity:0.3; } }
   /* Every widget body is the same height so a row of cards lines up; long
      lists scroll inside their card instead of stretching the whole row. */
   .dw-chart { position:relative; height:230px; }
@@ -113,18 +118,23 @@ function widgetsCSS() {
   }`;
 }
 
-function panelHTML() {
+function perfHTML() {
   return `
-  <div class="dw-col">
-  <section class="dw-card" id="dwPerf" aria-label="Performance over the selected range">
+  <section class="dw-card" id="dwPerf" aria-label="Performance">
     <div class="dw-hd"><span class="dw-t">Performance</span><span class="dw-note" id="dwPerfNote">—</span></div>
     <div id="dwKpis" class="dw-kpis"><div class="dw-empty" style="grid-column:1/-1;">Loading…</div></div>
-  </section>
+  </section>`;
+}
+function marketHTML() {
+  return `
   <section class="dw-card dw-mkt" id="dwMkt" aria-label="Market — NIFTY, BANK NIFTY, India VIX">
     <div class="dw-hd"><span class="dw-t">Market</span><span class="dw-note" id="dwMktNote">—</span></div>
     <div id="dwMktBody"><div class="mk-msg">Loading prices…</div></div>
-  </section>
-  </div>`;
+  </section>`;
+}
+// Dashboard: Performance over Market, as one column beside the session table.
+function panelHTML() {
+  return `<div class="dw-col">${perfHTML()}${marketHTML()}</div>`;
 }
 
 // Compact live ticker for the toolbar row (NIFTY · BANK NIFTY · VIX).
@@ -133,25 +143,32 @@ function tickerHTML() {
   return `<div class="mk-strip" id="mkStrip" aria-live="polite">${chip("NIFTY", "NIFTY 50")}${chip("BANKNIFTY", "BANK NIFTY")}${chip("VIX", "INDIA VIX")}</div>`;
 }
 
-function gridHTML() {
+// opts.only — card ids to include, in that order (default: all nine).
+// opts.cols4 — 4-across on wide screens (an 8-card set lines up as 4 + 4).
+// opts.head === false — no section heading (the page writes its own).
+function gridHTML(opts = {}) {
   const card = (id, title, body, note) => `
     <section class="dw-card" id="${id}" aria-label="${title}">
       <div class="dw-hd"><span class="dw-t">${title}</span><span class="dw-note" id="${id}Note">${note || ""}</span></div>
       ${body}
     </section>`;
   const chart = (id) => `<div class="dw-chart"><canvas id="${id}"></canvas></div><div class="dw-empty" id="${id}Empty" style="display:none;">No trades in this range</div>`;
-  return `
-  <div class="dh-h"><h2>Trading analytics</h2><span class="dh-h-note">Paper trades · uses the Range and market filter above</span></div>
-  <div class="dw-grid" id="dwGrid">
-    ${card("dwDaily", "Daily P&amp;L", chart("dwDailyChart"))}
-    ${card("dwDD", "Drawdown", chart("dwDDChart"))}
-    ${card("dwHour", "P&amp;L by entry hour", chart("dwHourChart"))}
-    ${card("dwBoard", "Strategy leaderboard", `<div class="dw-scroll" id="dwBoardBody"></div>`)}
-    ${card("dwRecent", "Recent trades", `<div class="dw-scroll" id="dwRecentBody"></div>`, `<a href="/consolidation" class="dash-chart-link">All →</a>`)}
-    ${card("dwDow", "P&amp;L by weekday", chart("dwDowChart"))}
-    ${card("dwSide", "CE vs PE", `<div id="dwSideBody"></div>`)}
-    ${card("dwExit", "Exit reasons", `<div id="dwExitBody"></div>`)}
-    ${card("dwHealth", "System health", `<div id="dwHealthBody"><div class="dw-empty">Loading…</div></div>`)}
+  const cards = {
+    dwDaily:  () => card("dwDaily", opts.dailyTitle || "Daily P&amp;L", chart("dwDailyChart")),
+    dwDD:     () => card("dwDD", "Drawdown", chart("dwDDChart")),
+    dwHour:   () => card("dwHour", "P&amp;L by entry hour", chart("dwHourChart")),
+    dwBoard:  () => card("dwBoard", "Strategy leaderboard", `<div class="dw-scroll" id="dwBoardBody"></div>`),
+    dwRecent: () => card("dwRecent", "Recent trades", `<div class="dw-scroll" id="dwRecentBody"></div>`, `<a href="/consolidation" class="dw-link">All →</a>`),
+    dwDow:    () => card("dwDow", "P&amp;L by weekday", chart("dwDowChart")),
+    dwSide:   () => card("dwSide", "CE vs PE", `<div id="dwSideBody"></div>`),
+    dwExit:   () => card("dwExit", "Exit reasons", `<div id="dwExitBody"></div>`),
+    dwHealth: () => card("dwHealth", "System health", `<div id="dwHealthBody"><div class="dw-empty">Loading…</div></div>`),
+  };
+  const ids = (opts.only || Object.keys(cards)).filter((k) => cards[k]);
+  const head = opts.head === false ? "" : `
+  <div class="dh-h"><h2>${opts.title || "Trading analytics"}</h2><span class="dh-h-note">${opts.note || "Paper trades · uses the Range and market filter above"}</span></div>`;
+  return `${head}
+  <div class="dw-grid${opts.cols4 ? " dw-grid-4" : ""}" id="dwGrid">${ids.map((k) => cards[k]()).join("")}
   </div>`;
 }
 
@@ -260,6 +277,7 @@ function client() {
     if (e) e.style.display = has ? 'none' : 'block';
   }
   function bar(id, labels, values, tipLabels) {
+    if (!document.getElementById(id)) return;   // card not on this page
     if (charts[id]) { charts[id].destroy(); charts[id] = null; }
     var has = values.some(function (v) { return v !== 0; });
     showChart(id, has);
@@ -291,6 +309,7 @@ function client() {
 
   function renderDD(trades) {
     var id = 'dwDDChart';
+    if (!document.getElementById(id)) return;
     if (charts[id]) { charts[id].destroy(); charts[id] = null; }
     var cum = 0, peak = 0, lbl = [], dd = [], tip = [], max = 0;
     sorted(trades).forEach(function (t) {
@@ -428,15 +447,19 @@ function client() {
     }).join('') + '</div>';
   }
 
-  function render(trades) {
+  // opts.note — Performance header note (default: the Range select's label).
+  // opts.daily — trades for the Daily P&L chart when it should cover more than
+  // `trades` (the Real-Time page charts recent sessions around today's numbers).
+  function render(trades, opts) {
     trades = trades || [];
+    opts = opts || {};
     var s = stats(trades);
     var sel = document.getElementById('dashRangeSel');
     var rl = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].text : '';
     var note = document.getElementById('dwPerfNote');
-    if (note) note.textContent = (rl || 'All') + ' · paper';
+    if (note) note.textContent = opts.note || ((rl || 'All') + ' · paper');
     renderKpis(s);
-    renderDaily(s);
+    renderDaily(opts.daily ? stats(opts.daily) : s);
     renderDD(trades);
     renderBoard(trades);
     renderRecent(trades);
@@ -583,4 +606,4 @@ function widgetsJS(rows) {
   return `window.DW_CFG = ${cfg};\n(${client.toString()})();`;
 }
 
-module.exports = { enabled, widgetsCSS, panelHTML, tickerHTML, gridHTML, widgetsJS };
+module.exports = { enabled, widgetsCSS, panelHTML, perfHTML, marketHTML, tickerHTML, gridHTML, widgetsJS };
