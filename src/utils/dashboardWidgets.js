@@ -47,13 +47,14 @@ function widgetsCSS() {
   .mk-rng { position:relative; height:6px; border-radius:3px; background:linear-gradient(90deg, rgba(239,68,68,0.35), rgba(16,185,129,0.35)); margin:4px 0 0; }
   .mk-rng > i { position:absolute; top:-3px; width:3px; height:12px; border-radius:2px; background:var(--dh-text); transform:translateX(-50%); }
   .mk-rngl { display:flex; justify-content:space-between; font-size:0.6rem; color:var(--dh-dim); font-variant-numeric:tabular-nums; }
-  .mk-reg { align-self:flex-start; font-size:0.6rem; font-weight:700; letter-spacing:0.5px; padding:2px 7px; border-radius:4px; border:1px solid currentColor; }
+  .mk-qh { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:18px; }
+  .mk-reg { flex-shrink:0; font-size:0.6rem; font-weight:700; letter-spacing:0.5px; padding:2px 7px; border-radius:4px; border:1px solid currentColor; }
   .mk-msg { font-size:0.72rem; color:var(--dh-dim); padding:10px 4px; text-align:center; }
   @media (max-width:640px) {
-    .mk-strip { flex-basis:100%; gap:6px; }
+    .mk-strip { flex:0 0 auto; width:100%; gap:6px; }
     .mk-chip { padding:6px 8px; min-height:44px; justify-content:center; }
     .mk-top { flex-wrap:wrap; gap:0 4px; }
-    .mk-v { margin-left:0; font-size:0.86rem; }
+    .mk-v { margin-left:0; flex-basis:100%; font-size:0.86rem; }
     .mk-grid { grid-template-columns:minmax(0,1fr); }
   }
   .dw-card { background:var(--dh-card); border:1px solid var(--dh-border); border-radius:9px; padding:10px 12px 12px; min-width:0; display:flex; flex-direction:column; }
@@ -77,6 +78,9 @@ function widgetsCSS() {
      lists scroll inside their card instead of stretching the whole row. */
   .dw-chart { position:relative; height:230px; }
   .dw-scroll { overflow:auto; -webkit-overflow-scrolling:touch; max-height:230px; }
+  /* sharedNav turns every <table> into display:block on phones; these sit in
+     their own scroll box already, so keep them real tables that fill the card. */
+  .dw-scroll > .dw-tbl { display:table; max-width:none; overflow:visible; }
   .dw-scroll .dw-tbl thead th { position:sticky; top:0; background:var(--dh-card); z-index:1; }
   .dw-tbl .l { text-align:left !important; }
   .dw-tbl .c { text-align:center !important; }
@@ -528,10 +532,10 @@ function client() {
         var rngOk = typeof q.high === 'number' && typeof q.low === 'number' && q.high > q.low;
         var pos = rngOk ? Math.max(0, Math.min(100, 100 * (q.ltp - q.low) / (q.high - q.low))) : 50;
         var reg = q.key === 'VIX' ? vixRegime(q.ltp, d.vix) : null;
-        return '<div class="mk-q"><div class="dw-kl">' + esc(q.label) + '</div>'
+        return '<div class="mk-q"><div class="mk-qh"><span class="dw-kl">' + esc(q.label) + '</span>'
+          + (reg ? '<span class="mk-reg ' + reg.c + '" title="' + esc(reg.d) + '">' + reg.t + '</span>' : '') + '</div>'
           + '<div class="mk-big">' + px(q.ltp) + '</div>'
           + '<div class="mk-c ' + cls(q.ch) + '">' + (chg(q) || '&nbsp;') + '</div>'
-          + (reg ? '<span class="mk-reg ' + reg.c + '" title="' + esc(reg.d) + '">' + reg.t + '</span>' : '')
           + '<div class="mk-ohlc"><span>Open</span><span>' + px(q.open) + '</span><span>Prev close</span><span>' + px(q.prevClose) + '</span></div>'
           + (rngOk ? '<div class="mk-rng" title="Day range — marker is the current price"><i style="left:' + pos.toFixed(1) + '%"></i></div>'
             + '<div class="mk-rngl"><span>L ' + px(q.low) + '</span><span>H ' + px(q.high) + '</span></div>' : '')
