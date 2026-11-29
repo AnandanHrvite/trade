@@ -143,10 +143,8 @@ function renderPage({ sidebarKey = "realtime", autoFlipBack = false } = {}) {
     return `
     <div class="wallet" id="wallet-${p.id}" title="${p.sub}">
       <div class="w-head"><span class="w-broker">${p.label}</span><span class="w-sub">Broker money (paper)</span></div>
-      <div class="w-remain ${clsOf(q.available < 0 ? -1 : q.realized)}" id="wallet-remain-${p.id}">${inrFmt(q.available)}</div>
-      <div class="w-cap">Free to trade</div>
-      <div class="w-meta"><span>Invested ${inrFmt(p.inv)}</span><span class="w-delta ${clsOf(q.realized)}" id="wallet-delta-${p.id}">${sign}${inrFmt(Math.abs(q.realized))}</span></div>
-      <div class="w-meta"><span id="wallet-used-${p.id}">In use ${inrFmt(q.blocked)}</span><span id="wallet-pool-${p.id}">Pool ${inrFmt(q.base + q.realized)}</span></div>
+      <div class="w-row"><span class="w-remain ${clsOf(q.available < 0 ? -1 : q.realized)}" id="wallet-remain-${p.id}">${inrFmt(q.available)}</span><span class="w-delta ${clsOf(q.realized)}" id="wallet-delta-${p.id}">${sign}${inrFmt(Math.abs(q.realized))}</span></div>
+      <div class="w-meta"><span>Free to trade · Invested ${inrFmt(p.inv)}</span><span id="wallet-used-${p.id}">In use ${inrFmt(q.blocked)}</span><span id="wallet-pool-${p.id}">Pool ${inrFmt(q.base + q.realized)}</span></div>
     </div>`;
   }).join('\n');
 
@@ -197,15 +195,16 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
   ${modalCSS()}
   ${dashboardUI.dashCSS()}
   ${widgetsOn ? dashboardWidgets.widgetsCSS() : ''}
-  .rt-ticker { margin:0 0 12px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  /* Live NIFTY / BANK NIFTY / VIX (/api/market-snapshot) sits in the title bar, right of the title. */
+  .rt-ticker { margin:0 0 0 auto; display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; min-width:0; }
   .rt-ticker:empty { display:none; }
-  .rt-ticker > .dh-links { margin:0 0 0 auto; }
-  @media (max-width:640px) { .rt-ticker { flex-direction:column; align-items:stretch; } .rt-ticker > .dh-links { margin:0; } }
+  .rt-ticker > .dh-links { margin:0; }
+  @media (max-width:640px) { .rt-ticker { margin:0; width:100%; flex-direction:column; align-items:stretch; } }
   body { margin:0; background:#040c18; color:#e0eaf8; font-family:'Segoe UI',-apple-system,sans-serif; }
   :root[data-theme="light"] body { background:#f4f6f9; color:#1e293b; }
   .main-content { padding:20px max(24px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
   @media(max-width:768px){ .main-content { padding:12px max(16px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); } }
-  .top-bar { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:16px; flex-wrap:wrap; }
+  .top-bar { display:flex; align-items:center; justify-content:space-between; gap:10px 16px; margin-bottom:12px; flex-wrap:wrap; }
   .top-bar h1 { margin:0; font-size:1.4rem; font-weight:600; letter-spacing:0.2px; }
   .top-bar .sub { color:#7d8aa3; font-size:0.78rem; margin-top:2px; }
 
@@ -228,13 +227,15 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
 
   /* Top row: Today's P&L · broker money · NIFTY trend — stacks on a phone */
   .rt-top { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(280px,100%), 1fr)); gap:12px; margin-bottom:12px; align-items:stretch; }
-  .rt-top > .dh-hero { margin:0; }
-  .trend { background:#0a1628; border:1px solid #1c2c47; border-left:4px solid #64748b; border-radius:10px; padding:10px 16px; min-width:0; }
+  .rt-top > .dh-hero { margin:0; padding:8px 14px; }
+  .rt-top .dh-hero-total { font-size:1.5rem; }
+  .rt-top .wallet { padding:8px 14px; height:100%; box-sizing:border-box; }
+  .trend { background:#0a1628; border:1px solid #1c2c47; border-left:4px solid #64748b; border-radius:10px; padding:8px 14px; min-width:0; }
   .trend.up { border-left-color:#16a34a; } .trend.down { border-left-color:#dc2626; } .trend.flat { border-left-color:#eab308; }
-  .trend-v { font-size:1.5rem; font-weight:700; line-height:1.2; margin-top:4px; }
+  .trend-v { font-size:1.3rem; font-weight:700; line-height:1.2; margin-top:2px; }
   .trend.up .trend-v { color:var(--dh-pos); } .trend.down .trend-v { color:var(--dh-neg); } .trend.flat .trend-v { color:#ca8a04; }
   .trend-sub { font-size:0.72rem; color:#7d8aa3; margin-top:2px; }
-  .trend-checks { display:flex; flex-wrap:wrap; gap:4px 10px; margin-top:6px; font-size:0.7rem; color:#7d8aa3; }
+  .trend-checks { display:flex; flex-wrap:wrap; gap:2px 10px; margin-top:3px; font-size:0.7rem; color:#7d8aa3; }
   .trend-checks .ck-up { color:var(--dh-pos); } .trend-checks .ck-down { color:var(--dh-neg); }
 
   /* Broker investment-pool wallets */
@@ -244,9 +245,9 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
   .w-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
   .w-broker { font-size:0.95rem; font-weight:700; letter-spacing:0.6px; color:#cbd5e1; }
   .w-sub { font-size:0.66rem; color:#7d8aa3; text-transform:uppercase; letter-spacing:0.4px; }
-  .w-remain { font-size:1.5rem; font-weight:700; line-height:1.2; margin-top:4px; font-variant-numeric:tabular-nums; }
-  .w-cap { font-size:0.62rem; color:#7d8aa3; text-transform:uppercase; letter-spacing:0.5px; }
-  .w-meta { display:flex; justify-content:space-between; font-size:0.72rem; color:#7d8aa3; margin-top:4px; }
+  .w-row { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-top:2px; }
+  .w-remain { font-size:1.3rem; font-weight:700; line-height:1.2; font-variant-numeric:tabular-nums; }
+  .w-meta { display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 10px; font-size:0.72rem; color:#7d8aa3; margin-top:3px; }
   .w-delta { font-variant-numeric:tabular-nums; font-weight:600; }
 
   /* Capital shortfall alert — a paper entry the broker pool REFUSED to fund.
@@ -370,6 +371,7 @@ ${sidebar}
       <h1>${autoFlipBack ? '⌂ Dashboard' : '📡 Real-Time Monitor'}</h1>
       <div class="sub">Paper trading · live · updates every 4s <span id="pulse" class="pulse" title="Last update"></span></div>
     </div>
+    <div class="rt-ticker">${widgetsOn ? dashboardWidgets.tickerHTML() : ''}${dashboardUI.quickLinksHTML({ skip: ['realtime', 'backtest', 'settings', 'pnlHistory'], demo: require("../utils/demoMode").isDemo() })}</div>
     <div class="top-actions">
       ${!nseActive && strategies.some(s => !s.paperOnly) ? `<button type="button" class="nse-start" id="nse-start" title="Start every enabled paper strategy — same list as the Dashboard's Start All (Paper)" hidden>▶ Start All (Paper)</button>` : ''}
       ${strategies.some(s => !s.paperOnly) ? `<button type="button" class="stop-all" id="stop-nse" title="Stop every paper strategy on every market and square off open positions">🛑 Stop All</button>` : ''}
@@ -380,9 +382,6 @@ ${sidebar}
   <!-- Capital shortfall alert — filled by /realtime/capital. Entries are REFUSED
        when the pool runs dry; this is how you find out that one was. -->
   <div class="cap-alert" id="cap-alert" hidden></div>
-
-  <!-- Live NIFTY / BANK NIFTY / VIX (/api/market-snapshot) left, quick links right — one row, like the Dashboard. -->
-  <div class="rt-ticker">${widgetsOn ? dashboardWidgets.tickerHTML() : ''}${dashboardUI.quickLinksHTML({ skip: ['realtime', 'backtest', 'settings', 'pnlHistory'], demo: require("../utils/demoMode").isDemo() })}</div>
 
   <!-- ① One row: today's P&L (open + closed, one chip per market), broker
        money (/realtime/capital) and today's NIFTY trend (/realtime/trend). -->
