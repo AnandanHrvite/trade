@@ -160,12 +160,14 @@ function quickLinksHTML({ env = process.env, skip = [], demo = false } = {}) {
     { id: "consolidation", href: "/consolidation", icon: "📒", label: "Trade History",     show: on("UI_SHOW_PAPER_HISTORY", "true") },
     { id: "backtest",      href: "/backtest",      icon: "🧪", label: "Backtest",          show: on("UI_SHOW_BACKTEST_PAGE", "true") },
     // A demo session cannot open Settings — a link there only leads to a refusal.
-    { id: "settings",      href: "/settings",      icon: "⚙️", label: "Settings",          show: !demo },
-    { id: "pnlHistory",    href: "/pnl-history",   icon: "💰", label: "P&L History",       show: on("UI_SHOW_PNL_HISTORY", "true") },
+    { id: "settings",      href: "/settings",      icon: "⚙️", label: "Settings",          show: !demo, iconOnly: true },
+    { id: "pnlHistory",    href: "/pnl-history",   icon: "💰", label: "P&L",               show: on("UI_SHOW_PNL_HISTORY", "true") },
   ].filter((l) => l.show && !skip.includes(l.id));
   if (!links.length) return "";
   return `<nav class="dh-links" aria-label="Quick links">`
-    + links.map((l) => `<a class="dh-link" href="${l.href}"><span aria-hidden="true">${l.icon}</span>${esc(l.label)}</a>`).join("")
+    + links.map((l) => l.iconOnly
+      ? `<a class="dh-link" href="${l.href}" title="${esc(l.label)}" aria-label="${esc(l.label)}"><span aria-hidden="true">${l.icon}</span></a>`
+      : `<a class="dh-link" href="${l.href}"><span aria-hidden="true">${l.icon}</span>${esc(l.label)}</a>`).join("")
     + `</nav>`;
 }
 

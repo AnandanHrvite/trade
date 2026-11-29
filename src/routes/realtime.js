@@ -186,8 +186,10 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
   ${modalCSS()}
   ${dashboardUI.dashCSS()}
   ${widgetsOn ? dashboardWidgets.widgetsCSS() : ''}
-  .rt-ticker { margin:0 0 12px; display:flex; }
-  .rt-ticker > .mk-strip { flex:1 1 auto; }
+  .rt-ticker { margin:0 0 12px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .rt-ticker:empty { display:none; }
+  .rt-ticker > .dh-links { margin:0 0 0 auto; }
+  @media (max-width:640px) { .rt-ticker { flex-direction:column; align-items:stretch; } .rt-ticker > .dh-links { margin:0; } }
   body { margin:0; background:#040c18; color:#e0eaf8; font-family:'Segoe UI',-apple-system,sans-serif; }
   :root[data-theme="light"] body { background:#f4f6f9; color:#1e293b; }
   .main-content { padding:20px max(24px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
@@ -355,8 +357,8 @@ ${sidebar}
        when the pool runs dry; this is how you find out that one was. -->
   <div class="cap-alert" id="cap-alert" hidden></div>
 
-  ${widgetsOn ? `<!-- Live NIFTY / BANK NIFTY / VIX (/api/market-snapshot). -->
-  <div class="rt-ticker">${dashboardWidgets.tickerHTML()}</div>` : ''}
+  <!-- Live NIFTY / BANK NIFTY / VIX (/api/market-snapshot) left, quick links right — one row, like the Dashboard. -->
+  <div class="rt-ticker">${widgetsOn ? dashboardWidgets.tickerHTML() : ''}${dashboardUI.quickLinksHTML({ skip: ['realtime'], demo: require("../utils/demoMode").isDemo() })}</div>
 
   <!-- ① Today's P&L — open + closed, every enabled strategy; one chip per market. -->
   ${dashboardUI.heroHTML(marketGroups, { sub: 'Waiting for the first update…' })}
@@ -386,7 +388,6 @@ ${cardsHtml}
        come from /realtime/capital, so they include what open positions hold. -->
   ${pools.length ? `<div class="dh-h" id="wallets-h"><h2>Broker money (paper)</h2></div>\n  <div class="wallets" id="wallets">\n${walletsHtml}\n  </div>` : ''}
 
-  ${dashboardUI.quickLinksHTML({ skip: ['realtime'], demo: require("../utils/demoMode").isDemo() })}
 </main>
 
 <script>
