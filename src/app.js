@@ -1064,6 +1064,7 @@ const OPEN_PATHS = [
   // Cross-strategy read-only screens reached from the sidebar / top bar.
   "/realtime",            // unified real-time monitor
   "/realtime/capital",    // capital-pool poll — read-only, drives the shortfall alert banner
+  "/realtime/trend",      // NIFTY trend card — read-only, cached 60 s
   "/replay",              // tick-replay page — /replay/run and the delete/cancel POSTs stay protected
   "/replay/list",
   "/replay/preflight",

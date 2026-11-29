@@ -134,7 +134,10 @@ for (const [name, html] of [["Real-Time Monitor", rtHtml], ["Dashboard", dashHtm
   check(`${name}: hero, light-theme tokens and quick links`, () => {
     assert.ok(html.includes('id="dh-hero-total"'));
     assert.ok(/:root\[data-theme="light"\] \{[^}]*--dh-card:#ffffff/.test(html), "no light-theme tokens");
-    for (const href of ["/consolidation", "/backtest", "/settings"]) assert.ok(html.includes(`class="dh-link" href="${href}"`), href);
+    // The Real-Time Monitor drops Backtest / Settings / P&L from its toolbar; the Dashboard keeps them.
+    const rt = name === "Real-Time Monitor";
+    for (const href of ["/backtest", "/settings", "/pnl-history"]) assert.strictEqual(html.includes(`class="dh-link" href="${href}"`), !rt, href);
+    if (!rt) assert.ok(html.includes('class="dh-link" href="/consolidation"'), "/consolidation");
   });
 }
 

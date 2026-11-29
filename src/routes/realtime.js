@@ -68,6 +68,17 @@ router.get("/capital", (req, res) => {
   }
 });
 
+// Today's NIFTY trend (SuperTrend + EMA 9/21 + ADX/DI + day open) — read-only,
+// cached 60 s in utils/marketTrend.
+router.get("/trend", async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    res.json(await require("../utils/marketTrend").getTrend());
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 router.get("/", (req, res) => {
   res.send(renderPage({ sidebarKey: "dashboard", autoFlipBack: false }));
 });
@@ -130,8 +141,8 @@ function renderPage({ sidebarKey = "realtime", autoFlipBack = false } = {}) {
     const q = poolSnap[p.id.toLowerCase()] || { realized: 0, blocked: 0, available: p.inv, base: p.inv };
     const sign = q.realized >= 0 ? '▲ ' : '▼ ';
     return `
-    <div class="wallet" id="wallet-${p.id}">
-      <div class="w-head"><span class="w-broker">${p.label}</span><span class="w-sub">${p.sub}</span></div>
+    <div class="wallet" id="wallet-${p.id}" title="${p.sub}">
+      <div class="w-head"><span class="w-broker">${p.label}</span><span class="w-sub">Broker money (paper)</span></div>
       <div class="w-remain ${clsOf(q.available < 0 ? -1 : q.realized)}" id="wallet-remain-${p.id}">${inrFmt(q.available)}</div>
       <div class="w-cap">Free to trade</div>
       <div class="w-meta"><span>Invested ${inrFmt(p.inv)}</span><span class="w-delta ${clsOf(q.realized)}" id="wallet-delta-${p.id}">${sign}${inrFmt(Math.abs(q.realized))}</span></div>
@@ -215,8 +226,19 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
   :root[data-theme="light"] .stop-all.armed { background:#dc2626 !important; color:#fff; }
   :root[data-theme="light"] .stop-all-note { background:#fef2f2 !important; border-color:#fecaca !important; color:#b91c1c; }
 
+  /* Top row: Today's P&L · broker money · NIFTY trend — stacks on a phone */
+  .rt-top { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(280px,100%), 1fr)); gap:12px; margin-bottom:12px; align-items:stretch; }
+  .rt-top > .dh-hero { margin:0; }
+  .trend { background:#0a1628; border:1px solid #1c2c47; border-left:4px solid #64748b; border-radius:10px; padding:10px 16px; min-width:0; }
+  .trend.up { border-left-color:#16a34a; } .trend.down { border-left-color:#dc2626; } .trend.flat { border-left-color:#eab308; }
+  .trend-v { font-size:1.5rem; font-weight:700; line-height:1.2; margin-top:4px; }
+  .trend.up .trend-v { color:var(--dh-pos); } .trend.down .trend-v { color:var(--dh-neg); } .trend.flat .trend-v { color:#ca8a04; }
+  .trend-sub { font-size:0.72rem; color:#7d8aa3; margin-top:2px; }
+  .trend-checks { display:flex; flex-wrap:wrap; gap:4px 10px; margin-top:6px; font-size:0.7rem; color:#7d8aa3; }
+  .trend-checks .ck-up { color:var(--dh-pos); } .trend-checks .ck-down { color:var(--dh-neg); }
+
   /* Broker investment-pool wallets */
-  .wallets { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(260px,100%), 1fr)); gap:14px; margin-bottom:18px; }
+  .wallets { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(260px,100%), 1fr)); gap:14px; }
   .wallet { background:#0a1628; border:1px solid #1c2c47; border-left-width:4px; border-left-color:#3b82f6; border-radius:10px; padding:12px 16px; }
   .wallet#wallet-FYERS { border-left-color:#f59e0b; }
   .w-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
@@ -332,6 +354,8 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
   /* ── Light-theme overrides (top bar + wallets; cards and tables use --dh-*) ── */
   :root[data-theme="light"] .top-bar h1 { color:#1e293b; }
   :root[data-theme="light"] .top-bar .sub { color:#4b5769; }
+  :root[data-theme="light"] .trend { background:#fff !important; border-top-color:#e0e4ea; border-right-color:#e0e4ea; border-bottom-color:#e0e4ea; box-shadow:0 1px 3px rgba(0,0,0,0.06); }
+  :root[data-theme="light"] .trend-sub, :root[data-theme="light"] .trend-checks { color:#4b5769; }
   :root[data-theme="light"] .wallet { background:#fff !important; border-color:#e0e4ea !important; box-shadow:0 1px 3px rgba(0,0,0,0.06); }
   :root[data-theme="light"] .w-broker { color:#1e293b; }
   :root[data-theme="light"] .w-sub { color:#5c6b7f; }
@@ -358,10 +382,20 @@ ${sidebar}
   <div class="cap-alert" id="cap-alert" hidden></div>
 
   <!-- Live NIFTY / BANK NIFTY / VIX (/api/market-snapshot) left, quick links right — one row, like the Dashboard. -->
-  <div class="rt-ticker">${widgetsOn ? dashboardWidgets.tickerHTML() : ''}${dashboardUI.quickLinksHTML({ skip: ['realtime'], demo: require("../utils/demoMode").isDemo() })}</div>
+  <div class="rt-ticker">${widgetsOn ? dashboardWidgets.tickerHTML() : ''}${dashboardUI.quickLinksHTML({ skip: ['realtime', 'backtest', 'settings', 'pnlHistory'], demo: require("../utils/demoMode").isDemo() })}</div>
 
-  <!-- ① Today's P&L — open + closed, every enabled strategy; one chip per market. -->
+  <!-- ① One row: today's P&L (open + closed, one chip per market), broker
+       money (/realtime/capital) and today's NIFTY trend (/realtime/trend). -->
+  <div class="rt-top">
   ${dashboardUI.heroHTML(marketGroups, { sub: 'Waiting for the first update…' })}
+  ${pools.length ? `<div class="wallets" id="wallets">\n${walletsHtml}\n  </div>` : ''}
+  <section class="trend" id="trend" aria-label="NIFTY trend today">
+    <div class="w-head"><span class="w-broker">NIFTY TREND</span><span class="w-sub" id="trend-asof">5-min candles</span></div>
+    <div class="trend-v" id="trend-v">—</div>
+    <div class="trend-sub" id="trend-sub">Loading…</div>
+    <div class="trend-checks" id="trend-checks"></div>
+  </section>
+  </div>
   ${dashboardUI.filterHTML(marketGroups)}
 
   <!-- ② Open positions, grouped by market. A card is shown only while that
@@ -383,10 +417,6 @@ ${cardsHtml}
   <div class="dw-top">${dashboardWidgets.perfHTML()}</div>
   ${dashboardWidgets.gridHTML({ head: false, cols4: true, dailyTitle: 'Daily P&amp;L · last 10 sessions',
       only: ['dwDD', 'dwHour', 'dwBoard', 'dwRecent', 'dwDaily', 'dwSide', 'dwExit', 'dwHealth'] })}` : ''}
-
-  <!-- ④ Broker money — after the close (hidden during market hours). Numbers
-       come from /realtime/capital, so they include what open positions hold. -->
-  ${pools.length ? `<div class="dh-h" id="wallets-h"><h2>Broker money (paper)</h2></div>\n  <div class="wallets" id="wallets">\n${walletsHtml}\n  </div>` : ''}
 
 </main>
 
@@ -761,26 +791,12 @@ function renderHero(all) {
     + (offline ? ' · ' + offline + ' not responding' : '') + ' · updated ' + t);
 }
 
-// IST weekday, 09:15–15:30 — same window the trading engines run in.
-function isMarketRunning() {
-  const local = new Date();
-  const now = new Date(Date.now() + (330 - local.getTimezoneOffset()) * 60000);
-  const day = now.getDay();
-  if (day === 0 || day === 6) return false;
-  const mins = now.getHours() * 60 + now.getMinutes();
-  return mins >= 9 * 60 + 15 && mins <= 15 * 60 + 30;
-}
-
 // Broker wallets, straight from the capital pool — one source, so the ribbon
 // cannot disagree with the alert banner below it. Summing the per-strategy
 // /status/data totals (the old way) missed both the money open positions are
 // holding and the P&L of a session that has not been saved yet.
 //   headline = free to trade   ·   Pool = investment + P&L   ·   In use = blocked
 function renderPools(d) {
-  const box = document.getElementById('wallets');
-  if (box) box.style.display = isMarketRunning() ? 'none' : '';
-  const head = document.getElementById('wallets-h');
-  if (head) head.style.display = isMarketRunning() ? 'none' : '';
   const pools = (d && d.pools) || null;
   if (!pools) return;   // failed poll — keep the last good numbers on screen
   const set = (id, text, klass) => {
@@ -1213,6 +1229,32 @@ dhMarketInit(MARKETS.map(m => m.key), () => { renderCardsEmpty(); renderRollup(l
   setInterval(load, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 })();
+// NIFTY trend card — /realtime/trend, once a minute (5-min candles).
+async function loadTrend() {
+  if (document.hidden) return;
+  let d = null;
+  try { const r = await fetch('/realtime/trend', { cache: 'no-store' }); if (r.ok) d = await r.json(); } catch (_) {}
+  const box = document.getElementById('trend');
+  if (!box) return;
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  if (!d || !d.success) {
+    if (!d) return;   // failed poll — keep the last good verdict
+    box.className = 'trend'; set('trend-v', '—'); set('trend-sub', d.error || 'Trend unavailable');
+    return;
+  }
+  const word = { BULLISH: 'Bullish ▲', BEARISH: 'Bearish ▼', SIDEWAYS: 'Sideways ◆', MIXED: 'Mixed ◆' }[d.trend] || d.trend;
+  box.className = 'trend ' + (d.trend === 'BULLISH' ? 'up' : d.trend === 'BEARISH' ? 'down' : 'flat');
+  set('trend-v', word + (d.trend === 'BULLISH' || d.trend === 'BEARISH' ? ' · ' + d.strength : ''));
+  set('trend-sub', 'ADX ' + d.adx + (d.adx < 20 ? ' (ranging)' : d.adx >= 25 ? ' (trending)' : '') + ' · ' + (d.score > 0 ? '+' : '') + d.score + ' of 4 votes · NIFTY ' + d.close);
+  set('trend-asof', (d.day === new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) ? 'Today ' : d.day.split('-').reverse().slice(0, 2).join('/') + ' ') + d.asOf + (d.stale ? ' · stale' : ''));
+  const ck = document.getElementById('trend-checks');
+  if (ck) ck.innerHTML = (d.checks || []).map(c => '<span class="' + (c.vote > 0 ? 'ck-up' : 'ck-down') + '" title="' + escapeHtml(c.detail) + '">'
+    + (c.vote > 0 ? '▲ ' : '▼ ') + escapeHtml(c.name) + '</span>').join('');
+}
+loadTrend();
+setInterval(loadTrend, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadTrend(); });
+
 poll();
 // Background tabs skip the ~16-call fan-out; one catch-up poll when the tab is shown again.
 function pollIfVisible() { if (!document.hidden) poll(); }
