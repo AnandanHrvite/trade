@@ -439,13 +439,27 @@ function start() {
 }
 function stop() { if (timer) clearInterval(timer); timer = null; save(); }
 
+// The ST card's value. The tracker's own reading when it has one; otherwise
+// (market closed, or nothing tracked) the chart's last CLOSED-candle point,
+// which is the same SuperTrend on the same candles. Display only — exits
+// decide on stCache alone.
+function displaySt(c) {
+  const key = `${c.tfMin}/${c.period}/${c.mult}`;
+  if (stCache && stCache.key === key) return { ...stCache, candleAt: istStr(new Date(stCache.candleTime * 1000)) };
+  if (!chartCache || chartCache.key !== key) return null;
+  const pts = chartCache.data.supertrend, last = pts[pts.length - 1];
+  if (!last) return null;
+  const candle = chartCache.data.candles.find(k => k.time === last.time);
+  return { value: last.value, trend: last.trend, close: candle ? candle.close : null,
+    candleTime: last.time, candleAt: istStr(new Date(last.time * 1000)) };
+}
+
 function snapshot() {
   const c = cfg();
   const z = zerodha();
   return {
     cfg: c, inMarketHours: inMarketHours(), zerodhaAuth: z.isAuthenticated(),
-    st: stCache && stCache.key === `${c.tfMin}/${c.period}/${c.mult}`
-      ? { ...stCache, candleAt: istStr(new Date(stCache.candleTime * 1000)) } : null,
+    st: displaySt(c),
     positions: Object.values(state.positions),
     closed: state.closed, log: state.log.slice(-150).reverse(),
     lastLoopAt, lastError,
