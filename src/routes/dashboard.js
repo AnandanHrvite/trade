@@ -731,6 +731,12 @@ function renderDashboard() {
     .dash-range label { font-size:0.58rem; text-transform:uppercase; letter-spacing:1px; color:var(--muted-2,#6d85a8); font-family:'IBM Plex Mono',monospace; }
     .dash-range select, .dash-range input { background:#07111f; border:1px solid #1a2236; color:#e0eaf8; padding:5px 8px; border-radius:4px; font-family:'IBM Plex Mono',monospace; font-size:0.7rem; outline:none; max-width:100%; }
     .dash-range select:focus, .dash-range input:focus { border-color:#38bdf8; }
+    /* Dashboard top bar: dropdowns sit next to the title (no space-between
+       gaps); the right-hand group is pushed to the far edge instead. */
+    .top-bar { justify-content:flex-start; gap:6px 16px; }
+    .top-bar > .top-bar-right { margin-left:auto; }
+    .dash-clock { font-family:'IBM Plex Mono',monospace; font-size:0.7rem; color:var(--muted-1,#8ba1c2); white-space:nowrap; font-variant-numeric:tabular-nums; }
+    :root[data-theme="light"] .dash-clock { color:#475569; }
     .dash-range .drg-custom { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; }
     :root[data-theme="light"] .dash-range label { color:#4b5769; }
     :root[data-theme="light"] .dash-range select, :root[data-theme="light"] .dash-range input { background:#f8fafc; border-color:#e0e4ea; color:#334155; }
@@ -886,6 +892,10 @@ ${buildSidebar('dashboard', false)}
       <select id="dashThemeSel" onchange="saveDashTheme(this)">${opt('dark', 'Dark')}${opt('light', 'Light')}${opt('auto', 'Auto')}</select>
     </div>`;
     })()}
+    <span class="dash-clock" id="dashClock" title="Current date and time (IST)"></span>
+    <script>(function(){var el=document.getElementById('dashClock');if(!el)return;
+      var f=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true});
+      function t(){el.textContent=f.format(new Date())+' IST';}t();setInterval(t,1000);})();</script>
     <div class="top-bar-right">
       ${anyModeActive ? '' : `
       <button id="btn-all-start" class="top-bar-btn run-paper" onclick="startAll(this)" title="Start all paper modes">▶ Start All (Paper)</button>`}
