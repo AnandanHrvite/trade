@@ -385,7 +385,7 @@ function renderDashboard() {
     .brk-pair .brk-wallet:empty { display:none; }
     .brk-pair .brk-action { padding:3px 8px; font-size:0.7rem; }
     @media (max-width:640px) { .dash-toolbar { flex-direction:column; align-items:stretch; } .dash-toolbar > .dh-links { margin:0; }
-      .brk-pair > .brk-row { flex:1 1 0; min-height:44px; } .brk-pair .brk-action.login { flex:0 0 auto; min-height:36px; } }
+      .brk-pair > .brk-row { flex:1 1 0; min-height:44px; } .brk-pair .brk-action.login { flex:0 0 auto; min-height:36px; } .brk-pair .brk-action.sync { flex:0 0 auto; min-height:36px; } }
     .page > .dh-h { margin:10px 0 0; }
 
     /* ── BROKER CONNECTIONS — compact single-line rows ── */
@@ -458,6 +458,10 @@ function renderDashboard() {
     }
     .brk-action.re-login { color:var(--muted-1,#8ba1c2); }
     .brk-action.re-login:hover { color:#60a5fa; }
+    .brk-action.sync { font-family:inherit; cursor:pointer; background:transparent; border:1px solid currentColor; color:#60a5fa; padding:3px 8px; }
+    .brk-action.sync:hover { filter:brightness(1.2); }
+    .brk-action.sync:disabled { opacity:0.6; cursor:wait; }
+    :root[data-theme="light"] .brk-action.sync { color:#2563eb; }
     .brk-action.login { color:#fff; border:1px solid; }
     .brk-action.login.fyers   { background:#0d3a18; border-color:#1a6030; }
     .brk-action.login.zerodha { background:#1a4a8a; border-color:#2a6aaa; }
@@ -896,6 +900,21 @@ ${buildSidebar('dashboard', false)}
     <script>(function(){var el=document.getElementById('dashClock');if(!el)return;
       var f=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true});
       function t(){el.textContent=f.format(new Date())+' IST';}t();setInterval(t,1000);})();</script>
+    <script>
+    // Broker chip Sync — same endpoint as P&L History's "Sync Now".
+    async function brkSync(broker, btn){
+      var old = btn.textContent; btn.disabled = true; btn.textContent = '⟳ …';
+      try {
+        var r = await secretFetch('/pnl-history/manual/sync', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ broker: broker }) });
+        if (!r) { btn.textContent = old; return; }
+        var j = await r.json();
+        if (!j.success) { btn.textContent = '✕ Failed'; btn.title = j.error || 'Sync failed'; alert((broker === 'kite' ? 'Zerodha' : 'Fyers') + ' sync failed: ' + (j.error || 'unknown error')); }
+        else { btn.textContent = '✓ ' + (j.imported || 0) + ' new'; btn.title = 'Synced: ' + (j.imported || 0) + ' new, ' + (j.updated || 0) + ' updated'; }
+      } catch (e) { btn.textContent = '✕ Failed'; btn.title = e.message; }
+      btn.disabled = false;
+      setTimeout(function(){ btn.textContent = old; }, 4000);
+    }
+    </script>
     <div class="top-bar-right">
       ${anyModeActive ? '' : `
       <button id="btn-all-start" class="top-bar-btn run-paper" onclick="startAll(this)" title="Start all paper modes">▶ Start All (Paper)</button>`}
@@ -928,25 +947,25 @@ ${buildSidebar('dashboard', false)}
   ${dashboardUI.filterHTML(_dashMarkets)}
   ${widgetsOn ? dashboardWidgets.tickerHTML() : ''}
   ${anyModeActive ? '' : `<div class="brk-pair">
-      <div class="brk-row ${fyersOk ? 'ok' : 'bad'}" title="Fyers — ${fyersOk ? 'connected' : 'disconnected'}">
-        <span class="brk-dot ${fyersOk ? 'pulse' : ''}"></span>
-        <span class="brk-name">Fyers</span>
-        ${fyersWalletHtml}
-        <span class="brk-status">${fyersOk ? 'Connected' : 'Disconnected'}</span>
-        ${fyersOk
-          ? `<a href="/auth/login" class="brk-action re-login">re-login</a>`
-          : `<a href="/auth/login" class="brk-action login fyers">🔐 Login</a>`}
-      </div>
       <div class="brk-row ${zerodhaOk ? 'ok blue' : zerodhaConf ? 'bad' : 'muted'}" title="Zerodha — ${zerodhaOk ? 'connected' : zerodhaConf ? 'disconnected' : 'not configured'}">
         <span class="brk-dot ${zerodhaOk ? 'pulse' : ''}"></span>
         <span class="brk-name">Zerodha</span>
         ${zerodhaWalletHtml}
         <span class="brk-status">${zerodhaOk ? 'Connected' : zerodhaConf ? 'Disconnected' : 'Not Configured'}</span>
         ${zerodhaOk
-          ? `<a href="/auth/zerodha/login" class="brk-action re-login">re-login</a>`
+          ? `<a href="/auth/zerodha/login" class="brk-action re-login">re-login</a><button type="button" class="brk-action sync" onclick="brkSync('kite',this)" title="Pull today's Zerodha trades into P&L History">⟳ Sync</button>`
           : zerodhaConf
             ? `<a href="/auth/zerodha/login" class="brk-action login zerodha">🔐 Login</a>`
             : `<span class="brk-action muted-hint" title="Set ZERODHA_API_KEY in .env">not set</span>`}
+      </div>
+      <div class="brk-row ${fyersOk ? 'ok' : 'bad'}" title="Fyers — ${fyersOk ? 'connected' : 'disconnected'}">
+        <span class="brk-dot ${fyersOk ? 'pulse' : ''}"></span>
+        <span class="brk-name">Fyers</span>
+        ${fyersWalletHtml}
+        <span class="brk-status">${fyersOk ? 'Connected' : 'Disconnected'}</span>
+        ${fyersOk
+          ? `<a href="/auth/login" class="brk-action re-login">re-login</a><button type="button" class="brk-action sync" onclick="brkSync('fyers',this)" title="Pull today's Fyers trades into P&L History">⟳ Sync</button>`
+          : `<a href="/auth/login" class="brk-action login fyers">🔐 Login</a>`}
       </div>
   </div>`}
   ${dashboardUI.quickLinksHTML({ demo: demoMode.isDemo() })}
