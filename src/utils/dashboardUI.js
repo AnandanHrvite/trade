@@ -88,6 +88,9 @@ function dashCSS() {
   /* Phones: every row becomes a card — no horizontal page scroll, numbers
      still right-aligned against their labels. */
   @media (max-width:640px) {
+    /* width:100% + padding must stay inside the table on pages without a global
+       border-box reset (Real-Time Monitor), or each row card is clipped on the right. */
+    .dh-sum, .dh-sum * { box-sizing:border-box; }
     .dh-sum, .dh-sum tbody, .dh-sum tr, .dh-sum td { display:block; width:100%; }
     .dh-sum { background:transparent; border:none; }
     .dh-sum thead { display:none; }
