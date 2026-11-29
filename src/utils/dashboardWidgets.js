@@ -132,7 +132,7 @@ function client() {
   }
 
   function stats(trades) {
-    var s = { n: trades.length, net: 0, w: 0, l: 0, gw: 0, gl: 0, maxW: 0, maxL: 0, dd: 0, ddPct: null, peak: 0, days: {}, streak: '' };
+    var s = { n: trades.length, net: 0, w: 0, l: 0, gw: 0, gl: 0, maxW: 0, maxL: 0, dd: 0, days: {}, streak: '' };
     var cum = 0, peak = 0;
     sorted(trades).forEach(function (t) {
       var p = +t.pnl || 0;
@@ -143,7 +143,6 @@ function client() {
       if (peak - cum > s.dd) s.dd = peak - cum;
       s.days[t.date] = (s.days[t.date] || 0) + p;
     });
-    s.peak = peak;
     var seq = sorted(trades).filter(function (t) { return (+t.pnl || 0) !== 0; });
     if (seq.length) {
       var last = (+seq[seq.length - 1].pnl) > 0, k = 0;
@@ -252,7 +251,7 @@ function client() {
     charts[id] = new Chart(document.getElementById(id), {
       type: 'line',
       data: { labels: lbl, datasets: [{ data: dd, borderColor: c.neg, backgroundColor: 'rgba(239,68,68,0.15)',
-        fill: true, borderWidth: 1.5, pointRadius: 0, tension: 0.15, stepped: false }] },
+        fill: true, borderWidth: 1.5, pointRadius: 0, tension: 0.15 }] },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
         interaction: { mode: 'index', intersect: false },
