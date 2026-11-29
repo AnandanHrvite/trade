@@ -29,11 +29,11 @@ function widgetsCSS() {
   .dw-col > .dw-mkt { flex:1 1 auto; }
 
   /* Live ticker — sits in the toolbar row left of the quick links. */
-  .mk-strip { display:flex; gap:8px; flex:1 1 420px; min-width:0; }
-  .mk-chip { flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:1px; padding:5px 10px; border-radius:8px; border:1px solid var(--dh-border); background:var(--dh-card); text-decoration:none; }
-  .mk-top { display:flex; align-items:baseline; gap:6px; min-width:0; }
+  .mk-strip { display:flex; gap:6px; flex:0 1 auto; min-width:0; }
+  .mk-chip { flex:0 0 auto; min-width:0; display:flex; align-items:center; gap:8px; min-height:30px; padding:0 10px; box-sizing:border-box; border-radius:7px; border:1px solid var(--dh-border); background:var(--dh-card); text-decoration:none; }
+  .mk-top { display:flex; align-items:center; gap:6px; min-width:0; }
   .mk-l { font-size:0.6rem; font-weight:700; letter-spacing:0.6px; color:var(--dh-muted); white-space:nowrap; }
-  .mk-v { font-size:0.92rem; font-weight:700; color:var(--dh-text); font-variant-numeric:tabular-nums; white-space:nowrap; margin-left:auto; }
+  .mk-v { font-size:0.8rem; font-weight:700; color:var(--dh-text); font-variant-numeric:tabular-nums; white-space:nowrap; }
   .mk-c { font-size:0.66rem; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .mk-live { width:6px; height:6px; border-radius:50%; background:var(--dh-zero); flex-shrink:0; align-self:center; }
   .mk-live.on { background:var(--dh-pos); animation:dwpulse 1.6s infinite; }
@@ -53,7 +53,7 @@ function widgetsCSS() {
   .mk-msg { font-size:0.72rem; color:var(--dh-dim); padding:10px 4px; text-align:center; }
   @media (max-width:640px) {
     .mk-strip { flex:0 0 auto; width:100%; gap:6px; }
-    .mk-chip { padding:6px 8px; min-height:44px; justify-content:center; }
+    .mk-chip { flex:1 1 0; flex-direction:column; align-items:stretch; gap:1px; padding:6px 8px; min-height:44px; justify-content:center; }
     .mk-top { flex-wrap:wrap; gap:0 4px; }
     .mk-v { margin-left:0; flex-basis:100%; font-size:0.86rem; }
     .mk-grid { grid-template-columns:minmax(0,1fr); }
