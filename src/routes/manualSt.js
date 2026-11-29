@@ -14,6 +14,11 @@ const { buildSidebar, sidebarCSS, toastJS, faviconLink, modalCSS, modalJS } = re
 
 router.get("/data", (req, res) => res.json({ ok: true, ...tracker.snapshot() }));
 
+router.get("/chart-data", async (req, res) => {
+  try { res.json({ ok: true, ...(await tracker.chartData()) }); }
+  catch (err) { res.json({ ok: false, error: `Chart unavailable: ${err.message}` }); }
+});
+
 router.get("/", (req, res) => {
   res.setHeader("Content-Type", "text/html");
   res.send(`<!DOCTYPE html>
@@ -52,6 +57,11 @@ router.get("/", (req, res) => {
     .log { background:#0b1220; border:1px solid #16233a; border-radius:8px; padding:10px 12px; max-height:340px; overflow-y:auto; }
     .log div { font-family:'IBM Plex Mono',monospace; font-size:0.7rem; padding:3px 0; border-bottom:1px solid #0f1a2c; line-height:1.4; overflow-wrap:anywhere; }
     .closed div { font-size:0.74rem; padding:6px 0; border-bottom:1px solid #0f1a2c; overflow-wrap:anywhere; }
+    .chart-box { position:relative; background:#0a0f1c; border:1px solid #16233a; border-radius:8px; overflow:hidden; }
+    #chart { width:100%; height:380px; }
+    .chart-msg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:0.76rem; color:#6d85a8; pointer-events:none; text-align:center; padding:12px; }
+    .chart-msg.hide { display:none; }
+    @media (max-width:480px) { #chart { height:290px; } }
     a.btn { display:inline-flex; align-items:center; min-height:44px; padding:0 16px; border-radius:8px; border:1px solid #3b82f6; color:#60a5fa; text-decoration:none; font-size:0.8rem; font-weight:600; }
     @media (max-width:480px) { .wrap { padding:12px 12px 32px; } .grid { grid-template-columns:1fr 1fr; } }
   </style>
@@ -64,6 +74,8 @@ ${buildSidebar("manualSt", false)}
     <div class="sub">Take a NIFTY option <b>buy</b> in Kite. This page finds it on its own, keeps a safety stop in Kite, and exits when a NIFTY spot candle closes beyond SuperTrend.</div>
     <div id="banners"></div>
     <div class="grid" id="st"></div>
+    <div class="sec">NIFTY chart · SuperTrend trail SL</div>
+    <div class="chart-box"><div id="chart"></div><div class="chart-msg" id="chart-msg">Loading chart…</div></div>
     <div class="sec">Tracked positions</div>
     <div id="positions"></div>
     <div class="sec">Closed today</div>
@@ -73,6 +85,7 @@ ${buildSidebar("manualSt", false)}
     <div style="margin-top:16px;"><a class="btn" href="/settings#manual-st">⚙️ Manual ST settings</a></div>
   </div>
 </div>
+<script src="/vendor/lightweight-charts.standalone.production.js"></script>
 <script>
 ${modalJS()}
 ${toastJS()}
@@ -103,7 +116,7 @@ function render(d){
     card('ST line', st ? st.value : '—', st ? ('candle ' + st.candleAt) : 'waiting for a closed candle', st ? (st.trend === 1 ? 'green' : 'red') : '') +
     card('Trend', st ? (st.trend === 1 ? 'GREEN ▲' : 'RED ▼') : '—', st ? ('close ' + st.close) : '', st ? (st.trend === 1 ? 'green' : 'red') : '') +
     card('Safety stop', c.safetyPts + ' pts', 'below entry premium · limit −' + c.limitBuf) +
-    card('Last check', d.lastLoopAt || '—', 'every 5 s');
+    card('Last check', d.lastLoopAt || '—', d.inMarketHours ? 'every 5 s' : 'market closed — paused');
 
   var ph = d.positions.map(function(p){
     var s = STATUS[p.status] || [p.status, 'dim'];
@@ -128,6 +141,45 @@ function render(d){
     return '<div style="color:' + col + '">' + esc(l) + '</div>';
   }).join('') || '<div class="dim">No activity yet.</div>';
 }
+// ── NIFTY chart: candles + SuperTrend line (green = CE trail SL, red = PE trail SL)
+// + a dashed "Trail SL" line at the live stop of each tracked position.
+(function(){
+  var box = document.getElementById('chart'), msg = document.getElementById('chart-msg');
+  if (typeof LightweightCharts === 'undefined' || !box) { if (msg) msg.textContent = 'Chart library not loaded.'; return; }
+  var two = function(n){ return ('0' + n).slice(-2); };
+  var hhmm = function(t){ var d = new Date(t * 1000); return two(d.getHours()) + ':' + two(d.getMinutes()); };
+  var chart = LightweightCharts.createChart(box, {
+    width: box.clientWidth, height: box.clientHeight,
+    layout: { background: { type: 'solid', color: '#0a0f1c' }, textColor: '#8ba1c2', fontSize: 11, fontFamily: "'IBM Plex Mono', monospace" },
+    grid: { vertLines: { color: '#111827' }, horzLines: { color: '#111827' } },
+    crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+    rightPriceScale: { borderColor: '#1a2236', scaleMargins: { top: 0.08, bottom: 0.06 } },
+    timeScale: { borderColor: '#1a2236', timeVisible: true, secondsVisible: false, tickMarkFormatter: hhmm },
+    localization: { timeFormatter: hhmm },
+  });
+  var candles = chart.addCandlestickSeries({ upColor:'#10b981', downColor:'#ef4444', borderUpColor:'#10b981', borderDownColor:'#ef4444', wickUpColor:'#10b981', wickDownColor:'#ef4444' });
+  var stLine = chart.addLineSeries({ color:'#22c55e', lineWidth:2, priceLineVisible:false, lastValueVisible:true, crosshairMarkerVisible:false, title:'ST' });
+  var trailLines = [];
+  new ResizeObserver(function(){ chart.applyOptions({ width: box.clientWidth, height: box.clientHeight }); }).observe(box);
+  var first = true;
+  function load(){
+    fetch('/manual-st/chart-data', { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(d){
+      if (!d.ok) { msg.textContent = d.error || 'Chart unavailable'; msg.classList.remove('hide'); return; }
+      if (!d.candles || !d.candles.length) { msg.textContent = 'No NIFTY candles yet (Fyers login needed).'; msg.classList.remove('hide'); return; }
+      msg.classList.add('hide');
+      stLine.applyOptions({ title: 'ST ' + d.period + ',' + d.mult });
+      candles.setData(d.candles);
+      stLine.setData(d.supertrend.map(function(p){ return { time:p.time, value:p.value, color: p.trend === -1 ? '#ef4444' : '#22c55e' }; }));
+      trailLines.forEach(function(l){ candles.removePriceLine(l); });
+      trailLines = (d.trailLines || []).map(function(t){
+        return candles.createPriceLine({ price: t.value, color: '#f59e0b', lineWidth: 2, lineStyle: LightweightCharts.LineStyle.Dashed,
+          axisLabelVisible: true, title: 'Trail SL ' + t.side + ' ' + t.symbol.slice(-7) });
+      });
+      if (first) { chart.timeScale().fitContent(); first = false; }
+    }).catch(function(){});
+  }
+  load(); setInterval(load, 15000);
+})();
 function poll(){ fetch('/manual-st/data').then(function(r){ return r.json(); }).then(function(d){ if (d.ok) render(d); }).catch(function(){}); }
 poll(); setInterval(poll, 3000);
 </script>

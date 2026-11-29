@@ -137,6 +137,20 @@ function inMarketHours() {
 const zerodha = () => require("../services/zerodhaBroker");
 
 // ── SuperTrend on NIFTY spot, last CLOSED candle ────────────────────────────
+// One loader for both the exit decision and the chart, so the line you see is
+// the line that decides. SuperTrend runs on CLOSED candles only; `all` also
+// holds the forming candle (chart only).
+async function loadSeries(c) {
+  const tfSec = c.tfMin * 60, now = nowSec();
+  const { fetchCandles } = require("../services/backtestEngine");
+  const { fetchCandlesCached } = require("./candleCache");
+  const from = new Date(Date.now() - (c.tfMin >= 15 ? 12 : 6) * 86400000)
+    .toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const all = (await fetchCandlesCached(SPOT_SYMBOL, String(c.tfMin), from, todayIST(), fetchCandles)) || [];
+  const closed = all.filter(k => k.time + tfSec <= now);
+  return { all, closed, st: computeSuperTrend(closed, c.period, c.mult) };
+}
+
 async function refreshSt(c) {
   const tfSec = c.tfMin * 60, now = nowSec();
   const key = `${c.tfMin}/${c.period}/${c.mult}`;
@@ -147,14 +161,8 @@ async function refreshSt(c) {
   }
   if (now < lastClosedStart + tfSec + CANDLE_SETTLE_SEC) return;
 
-  const { fetchCandles } = require("../services/backtestEngine");
-  const { fetchCandlesCached } = require("./candleCache");
-  const from = new Date(Date.now() - (c.tfMin >= 15 ? 12 : 6) * 86400000)
-    .toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  const candles = await fetchCandlesCached(SPOT_SYMBOL, String(c.tfMin), from, todayIST(), fetchCandles);
-  const closed = (candles || []).filter(k => k.time + tfSec <= now);
+  const { closed, st } = await loadSeries(c);
   if (closed.length < c.period + 1) throw new Error(`only ${closed.length} closed ${c.tfMin}m candles — Fyers token expired?`);
-  const st = computeSuperTrend(closed, c.period, c.mult);
   const last = closed[closed.length - 1], r = st[st.length - 1];
   if (!r || r.value == null) throw new Error("SuperTrend not ready");
   const prev = stCache;
@@ -385,6 +393,7 @@ async function step() {
   }
   const book = await z.getPositionsStrict();
   if (!book || !Array.isArray(book.net)) throw new Error("positions response unreadable");
+  lastLoopAt = istStr();   // a real check: market open, Zerodha read OK
   const live = new Map();
   for (const p of book.net) {
     if (!isNiftyOption(p) || Number(p.quantity) === 0) continue;
@@ -414,7 +423,7 @@ async function step() {
 async function loop() {
   if (busy) return;
   busy = true;
-  try { await step(); lastLoopAt = istStr(); }
+  try { await step(); }
   catch (err) {
     lastError = err.message;
     alertOnce(`loop:${err.message}:${todayIST()}`, `⚠️ Tracker error: ${err.message} — retrying every ${LOOP_MS / 1000}s`);
@@ -443,7 +452,33 @@ function snapshot() {
   };
 }
 
+// ── Chart: latest session's NIFTY candles + the SuperTrend trail line ────────
+const CHART_CACHE_MS        = 15000;        // market open: refresh every 15 s
+const CHART_CACHE_CLOSED_MS = 30 * 60000;   // market closed: the last session never changes
+let chartCache = null;
+async function chartData() {
+  const c = cfg();
+  const key = `${c.tfMin}/${c.period}/${c.mult}`;
+  const maxAge = inMarketHours() ? CHART_CACHE_MS : CHART_CACHE_CLOSED_MS;
+  if (!chartCache || chartCache.key !== key || Date.now() - chartCache.at > maxAge) {
+    const { all, closed, st } = await loadSeries(c);
+    const IST_OFFSET = 19800;   // +05:30 in seconds — trims to the last IST trading day
+    const dayOf = (t) => Math.floor((t + IST_OFFSET) / 86400);
+    const lastDay = all.length ? dayOf(all[all.length - 1].time) : null;
+    const candles = all.filter(k => dayOf(k.time) === lastDay)
+      .map(k => ({ time: k.time, open: k.open, high: k.high, low: k.low, close: k.close }));
+    const cut = candles.length ? candles[0].time : Infinity;
+    const supertrend = [];
+    closed.forEach((k, i) => { if (k.time >= cut && st[i] && st[i].value != null) supertrend.push({ time: k.time, value: st[i].value, trend: st[i].trend }); });
+    chartCache = { key, at: Date.now(), data: { candles, supertrend } };
+  }
+  const trailLines = Object.values(state.positions)
+    .filter(p => p.armed && p.stLevel != null && p.status !== "exit_sent")
+    .map(p => ({ symbol: p.symbol, side: p.side, value: p.stLevel }));
+  return { ...chartCache.data, trailLines, tfMin: c.tfMin, period: c.period, mult: c.mult };
+}
+
 module.exports = {
-  start, stop, snapshot,
+  start, stop, snapshot, chartData,
   _test: { stAction, safetyPrices, isNiftyOption, roundTick, findOurOpenStop },
 };

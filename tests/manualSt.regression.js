@@ -99,7 +99,7 @@ check("Settings exposes every MANUAL_ST_* key with defaults matching the code", 
 check("route mounted and its read-only paths opened", () => {
   const app = read("app.js");
   assert.ok(/app\.use\("\/manual-st",/.test(app));
-  assert.ok(/"\/manual-st",/.test(app) && /"\/manual-st\/data",/.test(app));
+  assert.ok(/"\/manual-st",/.test(app) && /"\/manual-st\/data",/.test(app) && /"\/manual-st\/chart-data",/.test(app));
   assert.ok(/manualStTracker"\)\.start\(\)/.test(app));
 });
 

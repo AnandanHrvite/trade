@@ -923,6 +923,7 @@ const OPEN_PATHS = [
   "/tracker/fetch-and-start", // auto-fetch + start (Zerodha read + SAR compute)
   "/manual-st",               // Manual ST Tracker page — read-only (control is in Settings)
   "/manual-st/data",          // its AJAX poll — read-only
+  "/manual-st/chart-data",    // NIFTY candles + SuperTrend trail line — read-only
   "/result",                // read-only results
   "/result/all",
   // Broker-auth + session links. These are plain <a> navigations (and, for
