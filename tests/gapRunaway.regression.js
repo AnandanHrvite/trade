@@ -274,8 +274,8 @@ check("scanner: common profit lock, cooldown, spread — but no trade window / l
   assert.ok(!/commonTradeWindow|getLotQty|LOT_MULTIPLIER/.test(stk));
   assert.ok(require("../src/utils/portfolioRisk").PAPER_MODES.includes("gap_runaway_stk"));
 });
-check("the one common rule kept: both draw from the shared Zerodha capital pool", () => {
-  for (const s of [paper, stk]) assert.ok(/ZERODHA_INV_AMOUNT/.test(s) && /capitalPool\.gate\(/.test(s));
+check("the one common rule kept: both draw from the shared Fyers capital pool", () => {
+  for (const s of [paper, stk]) assert.ok(/FYERS_INV_AMOUNT/.test(s) && /capitalPool\.gate\(/.test(s));
 });
 check("NIFTY sizes off its own GAP_RUNAWAY_LOTS × the NIFTY lot", () => {
   assert.ok(/GAP_RUNAWAY_LOTS/.test(paper)); assert.ok(/underlyingOf\("NIFTY"\)\.lotSize/.test(paper));

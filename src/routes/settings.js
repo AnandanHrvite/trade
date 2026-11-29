@@ -790,8 +790,7 @@ const SETTINGS_SCHEMA = [
       { key: "COMMON_TRADE_WINDOW_ENABLED", label: "Trade Window 10:00–14:00, exit 15:00 (all strategies)", type: "toggle", effect: EFFECT.SESSION, desc: "Every strategy on every market takes new entries only from 10:00 to 14:00 and closes anything still open at 15:00. Not SIMPLE_9:30 or EarlyBird (their rule is the opening candle). Overrides each strategy's own Entry Start / Entry End (ORB keeps its own, earlier Latest Entry Time); the Settings page still shows the strategy's own times, which come back when this is off. Restart a running session to pick it up.", default: "true" },
       { key: "PAPER_CAPITAL_GATE_ENABLED", label: "Track Paper Capital", type: "toggle", effect: EFFECT.INSTANT, desc: "Treat the investment amounts as real money: block qty × premium on entry, release it with the P&L on exit, so profits grow the pool and losses shrink it. An entry the pool cannot fund is REFUSED — logged as an error, skip-logged, and flagged on the Real-Time dashboard. Off = display only (every entry is taken).", default: "true" },
       { key: "LOT_MULTIPLIER", label: "Lot Multiplier", type: "number", min: 1, max: 50, step: 1, effect: EFFECT.INSTANT, desc: "Lots per trade for EVERY strategy on every market — there is no per-strategy lot count. Example: 2 = 2 × 65 = 130 NIFTY qty. SAIL keeps its own lots (a different contract).", subheader: "Lots & Capital" },
-      { key: "ZERODHA_INV_AMOUNT", label: "Zerodha Investment Amount (₹)", type: "number", min: 10000, max: 10000000, step: 10000, effect: EFFECT.INSTANT, desc: "Paper money pool shared by every Zerodha strategy, GAP_RUNAWAY included (₹).", default: "100000" },
-      { key: "FYERS_INV_AMOUNT", label: "Fyers Investment Amount (₹)", type: "number", min: 10000, max: 10000000, step: 10000, effect: EFFECT.INSTANT, desc: "Paper money pool shared by every Fyers strategy (₹).", default: "100000" },
+      { key: "FYERS_INV_AMOUNT", label: "Fyers Investment Amount (₹)", type: "number", min: 10000, max: 10000000, step: 10000, effect: EFFECT.INSTANT, desc: "Paper money pool shared by EVERY strategy — all orders go through Fyers (₹).", default: "100000" },
       { key: "PAPER_CAPITAL_EST_PREMIUM", label: "Assumed Premium for Capital Check (₹)", type: "number", min: 20, max: 1000, step: 10, effect: EFFECT.INSTANT, desc: "EMA_RSI_ST / EMA9+VWAP / BB_RSI / PA decide before their option quote arrives — this premium is assumed for the check, then corrected to the real one a second later.", default: "200" },
       { key: "PROFIT_LOCK_ARM_PCT", label: "Arm at (% premium gain)", type: "number", min: 1, max: 100, step: 1, effect: EFFECT.INSTANT, desc: "The lock arms once premium touches entry + this %. Must be greater than the floor %, or the lock stays inert.", default: "8", subheader: "Profit Lock" },
       { key: "PROFIT_LOCK_FLOOR_PCT", label: "Locked floor (% premium gain)", type: "number", min: 0, max: 99, step: 1, effect: EFFECT.INSTANT, desc: "Once armed, the trade is closed if premium falls back to entry + this %. Replaying 344 trades at arm 8 / floor 5 changed 72 exits and turned the active book from -Rs6,028 to +Rs32,110 — treat that as a hypothesis to confirm in paper, not a promise.", default: "5" },
@@ -1839,7 +1838,7 @@ const IMMEDIATE_KEYS = new Set([
   "SAIL_STRIKE_OFFSET_CE", "SAIL_STRIKE_OFFSET_PE", "SAIL_SPOT_FALLBACK",
   "SAIL_WEEKLY_EXPIRY_ENABLED", "SAIL_OPTION_EXPIRY_OVERRIDE", "SAIL_OPTION_EXPIRY_TYPE",
   "BACKTEST_CAPITAL", "BACKTEST_OPTION_SIM",
-  "BACKTEST_DELTA", "BACKTEST_THETA_DAY", "ZERODHA_INV_AMOUNT", "FYERS_INV_AMOUNT",
+  "BACKTEST_DELTA", "BACKTEST_THETA_DAY", "FYERS_INV_AMOUNT",
   "PAPER_CAPITAL_GATE_ENABLED", "PAPER_CAPITAL_EST_PREMIUM",
   
   "TELEGRAM_CHAT_ID", "TELEGRAM_BOT_TOKEN",

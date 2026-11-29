@@ -152,34 +152,22 @@ function renderDashboard() {
   const _saC = parseInt(process.env.START_ALL_CONCURRENCY || "5", 10);
   const startAllConcurrency = Number.isFinite(_saC) ? Math.max(1, Math.min(10, _saC)) : 5;
 
-  // ── Broker investment pools (paper) — remaining = pool + paper P&L over the
-  // top-bar date range, summed over every ENABLED strategy that trades through
-  // that broker (same broker map as utils/capitalPool.js).
-  //
-  // The P&L half is filled in client-side from the same trade list the charts
-  // read, not from each file's all-time `totalPnl`: a wallet that ignored the
-  // range sat next to a range-filtered curve and the two openly disagreed.
-  // Sharing `_applyDashRange` is what keeps them from drifting apart again.
-  const zerodhaInv = parseFloat(process.env.ZERODHA_INV_AMOUNT || "100000");
-  const fyersInv   = parseFloat(process.env.FYERS_INV_AMOUNT   || "100000");
-  // Each enabled row's capitalPool broker (registry broker; pairs carry their own).
-  const _poolModes = _dashRows.map((r) => [r.broker, r.key, true]);
-  const _modesOf = (broker) => _poolModes.filter(([b, , on]) => b === broker && on).map(([, m]) => m);
-  const brokerPools = {
-    fyers:   { inv: fyersInv,   modes: _modesOf('fyers') },
-    zerodha: { inv: zerodhaInv, modes: _modesOf('zerodha') },
-  };
-  const _inr0 = (n) => '₹' + Math.round(n).toLocaleString('en-IN');
-  // Rendered with the pool alone and a "…" delta: the range-filtered number is
-  // only knowable once the trade list lands, and showing an all-time figure in
-  // the meantime is exactly the mismatch this block exists to avoid.
-  const _walletHtml = (broker, inv) =>
-    `<span class="brk-wallet" title="Investment pool: ${_inr0(inv)} + paper P&L over the selected range">`
-    + `<span class="brk-wallet-remain" id="wallet-remain-${broker}">${_inr0(inv)}</span>`
-    + `<span class="brk-wallet-sub">of ${_inr0(inv)} · <span class="zero" id="wallet-pnl-${broker}">…</span></span>`
+  // ── Paper money pool — ONE Fyers pool for every strategy (all orders go
+  // through Fyers). Read from capitalPool, the same source the Real-Time
+  // "Broker money" card and the entry gate use, so the two pages always agree:
+  // headline = free to trade, sub = investment and all-time paper P&L.
+  const fyersInv = parseFloat(process.env.FYERS_INV_AMOUNT || "100000");
+  let _pool = null;
+  try { _pool = require("../utils/capitalPool").snapshot().fyers; } catch (_) {}
+  const _inr0 = (n) => (n < 0 ? '-' : '') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');
+  const _pnl0 = _pool ? _pool.realized : 0;
+  const fyersWalletHtml =
+    `<span class="brk-wallet" title="Free to trade: investment + all paper P&L − money in open positions (same as Real-Time)">`
+    + `<span class="brk-wallet-remain" id="wallet-remain-fyers">${_inr0(_pool ? _pool.available : fyersInv)}</span>`
+    + `<span class="brk-wallet-sub">of ${_inr0(_pool ? _pool.base : fyersInv)} · <span class="${_pnl0 > 0 ? 'pos' : _pnl0 < 0 ? 'neg' : 'zero'}" id="wallet-pnl-fyers">${_pnl0 > 0 ? '▲ ' : _pnl0 < 0 ? '▼ ' : ''}${_inr0(Math.abs(_pnl0))}</span></span>`
     + `</span>`;
-  const fyersWalletHtml   = _walletHtml('fyers', fyersInv);
-  const zerodhaWalletHtml = _walletHtml('zerodha', zerodhaInv);
+  // Zerodha holds no paper money any more — an empty spacer keeps its row aligned.
+  const zerodhaWalletHtml = `<span class="brk-wallet"></span>`;
 
   // ── Cumulative P&L placement ─────────────────────────────────────────────
   // Always a full-width band below the strategy grid. It used to tuck into the
@@ -1694,32 +1682,22 @@ function _renderModuleChart(mode){
   _updateModuleGridEmpty();
 }
 
-// ── Broker wallets — remaining = investment pool + paper P&L in the SAME range
-// the charts are showing. Reads _mmData.paper (every mode) and narrows it with the pool's own mode list, so a broker's
-// wallet moves only for the strategies that actually trade through it.
-// Deliberately paper-only, and driven by _applyDashRange so the wallet and the
-// curve below it can never quote different periods.
-var BROKER_POOLS = ${JSON.stringify(brokerPools)};
-function _inr0(n){ return '₹' + Math.round(n).toLocaleString('en-IN'); }
+// ── Paper money pool — refreshed from the same /realtime/capital feed the
+// Real-Time page polls, so the two pages can never show different money.
+function _inr0(n){ return (n < 0 ? '-' : '') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN'); }
 function _renderBrokerWallets(){
-  var all = _mmData.paper;
-  if (!all) return;                    // trades not loaded yet — keep the "…"
-  var rows = _applyDashRange(all);
-  Object.keys(BROKER_POOLS).forEach(function(broker){
-    var pool = BROKER_POOLS[broker];
-    var remainEl = document.getElementById('wallet-remain-' + broker);
-    var pnlEl    = document.getElementById('wallet-pnl-' + broker);
-    if (!remainEl && !pnlEl) return;   // wallets are hidden while a mode runs
-    var pnl = 0;
-    for (var i = 0; i < rows.length; i++){
-      if (pool.modes.indexOf(String(rows[i].mode || '').toUpperCase()) !== -1) pnl += (rows[i].pnl || 0);
-    }
-    if (remainEl) remainEl.textContent = _inr0(pool.inv + pnl);
+  var remainEl = document.getElementById('wallet-remain-fyers');
+  var pnlEl    = document.getElementById('wallet-pnl-fyers');
+  if (!remainEl && !pnlEl) return;     // wallets are hidden while a mode runs
+  fetch('/realtime/capital', { cache: 'no-store' }).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+    var q = d && d.pools && d.pools.fyers;
+    if (!q) return;                    // failed poll — keep the server-rendered numbers
+    if (remainEl) remainEl.textContent = _inr0(q.available);
     if (pnlEl){
-      pnlEl.className   = pnl > 0 ? 'pos' : pnl < 0 ? 'neg' : 'zero';
-      pnlEl.textContent = (pnl > 0 ? '▲ ' : pnl < 0 ? '▼ ' : '') + _inr0(Math.abs(pnl));
+      pnlEl.className   = q.realized > 0 ? 'pos' : q.realized < 0 ? 'neg' : 'zero';
+      pnlEl.textContent = (q.realized > 0 ? '▲ ' : q.realized < 0 ? '▼ ' : '') + _inr0(Math.abs(q.realized));
     }
-  });
+  }).catch(function(){});
 }
 
 async function loadModuleCharts(){

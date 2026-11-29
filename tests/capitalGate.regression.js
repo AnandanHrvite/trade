@@ -31,7 +31,6 @@ const read = (rel) => fs.readFileSync(path.join(__dirname, "../src", rel), "utf8
 // history can never change a verdict here.
 process.env.HOME = fs.mkdtempSync(path.join(require("os").tmpdir(), "capital-gate-"));
 process.env.FYERS_INV_AMOUNT = "1000";
-process.env.ZERODHA_INV_AMOUNT = "1000";
 process.env.PAPER_CAPITAL_GATE_ENABLED = "true";
 const pool = require("../src/utils/capitalPool");
 const errs = [];

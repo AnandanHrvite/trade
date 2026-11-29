@@ -109,7 +109,7 @@ const NOTIFY_MODE = rt.notifyMode;         // "ST_RSI_PIV_BB-PAPER" on NIFTY
 const TITLE  = rt.home ? "ST_RSI_PIV_BB" : rt.title;
 const SPOT_LABEL = rt.spotLabel;           // "NIFTY" on NIFTY
 // Paper capital pool of this pair's broker (NIFTY: Zerodha; other markets: Fyers).
-const CAP_ENV = rt.home ? "ZERODHA_INV_AMOUNT" : (pair.broker === "fyers" ? "FYERS_INV_AMOUNT" : "ZERODHA_INV_AMOUNT");
+const CAP_ENV = "FYERS_INV_AMOUNT";   // one paper money pool (Fyers) for every strategy
 // Spot symbol the candles and pivots are built from. NIFTY keeps its literal;
 // another market resolves its own at /start (MCX: the series' future).
 let _spotSym = null;

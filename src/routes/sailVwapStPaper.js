@@ -112,7 +112,7 @@ const NOTIFY_MODE = rt.notifyMode;          // "SAIL_VWAP_ST-PAPER" on SAIL
 const TITLE  = rt.home ? "VWAP_ST" : rt.title;
 const SPOT_LABEL = rt.home ? "SAIL" : rt.spotLabel;
 // Paper capital pool of this pair's broker (SAIL: Zerodha; other markets: Fyers).
-const CAP_ENV = rt.home ? "ZERODHA_INV_AMOUNT" : (pair.broker === "fyers" ? "FYERS_INV_AMOUNT" : "ZERODHA_INV_AMOUNT");
+const CAP_ENV = "FYERS_INV_AMOUNT";   // one paper money pool (Fyers) for every strategy
 // What the position / trade record call the underlying (SAIL on SAIL).
 const UNDERLYING_TAG = rt.home ? UNDERLYING : (rt.underlyingKey || rt.marketKey);
 // Spot symbol the candles are built from. SAIL keeps NSE:SAIL-EQ; another

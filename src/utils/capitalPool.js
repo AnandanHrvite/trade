@@ -1,7 +1,7 @@
 /**
- * capitalPool.js — shared paper-trading capital pool (one per broker)
+ * capitalPool.js — shared paper-trading capital pool (ONE pool, Fyers)
  * ─────────────────────────────────────────────────────────────────────────────
- * Until now `ZERODHA_INV_AMOUNT` / `FYERS_INV_AMOUNT` were display-only: every
+ * Originally the investment amounts were display-only: every
  * paper page rendered `capital = INV_AMOUNT + its own totalPnl`, but no strategy
  * ever checked whether the money was actually there before entering. Five Fyers
  * strategies could each open a lot at the same moment against a pool that could
@@ -9,9 +9,9 @@
  *
  * This module makes the pool behave like a real trading account:
  *
- *   available(broker) = INV_AMOUNT(broker)
- *                     + realized P&L of every paper strategy on that broker
- *                     - capital currently blocked by their OPEN positions
+ *   available = FYERS_INV_AMOUNT
+ *             + realized P&L of every paper strategy (one pool for all)
+ *             - capital currently blocked by their OPEN positions
  *
  *   • On entry  → `block()` reserves qty × entry premium.
  *   • On exit   → `release()` frees the reservation and books the net P&L.
@@ -67,7 +67,8 @@ const path = require("path");
 
 const DATA_DIR = path.join(require("os").homedir(), "trading-data");
 
-// Paper strategies and the broker pool each one draws from. Keys match the mode
+// Paper strategies in the pool (all draw from the one Fyers pool; `broker` is
+// kept for reference only). Keys match the mode
 // keys used by tradeLogger / skipLogger / portfolioRisk.
 const STRATEGIES = {
   ema_rsi_st: { broker: "zerodha", label: "EMA_RSI_ST", file: "ema_rsi_st_paper_trades.json" },
@@ -78,12 +79,11 @@ const STRATEGIES = {
   trend_pb:   { broker: "fyers",   label: "TREND_PB",   file: "trend_pb_paper_trades.json"   },
   trend_day_scalp: { broker: "fyers", label: "TREND_DAY_SCALP", file: "trend_day_scalp_paper_trades.json" },
   rsi_pivot_st: { broker: "zerodha", label: "RSI_PIVOT_ST", file: "rsi_pivot_st_paper_trades.json" },
-  // EMA_RSI_ST_V2 — the EMA_RSI_ST clone. Zerodha orders like its V1 sibling, so
-  // it draws from the same ZERODHA_INV_AMOUNT pool.
+  // EMA_RSI_ST_V2 — the EMA_RSI_ST clone.
   ema_rsi_st_v2: { broker: "zerodha", label: "EMA_RSI_ST_V2", file: "ema_rsi_st_v2_paper_trades.json" },
-  // ST_RSI_PIV_BB — NIFTY, Zerodha orders, so it draws from ZERODHA_INV_AMOUNT.
+  // ST_RSI_PIV_BB — NIFTY.
   st_rsi_piv_bb: { broker: "zerodha", label: "ST_RSI_PIV_BB", file: "st_rsi_piv_bb_paper_trades.json" },
-  // SAIL_VWAP_ST — SAIL stock options, Zerodha orders, so it draws from ZERODHA_INV_AMOUNT.
+  // SAIL_VWAP_ST — SAIL stock options.
   sail_vwap_st: { broker: "zerodha", label: "VWAP_ST", file: "sail_vwap_st_paper_trades.json" },
   pivot_ema_st: { broker: "zerodha", label: "PIVOT_EMA_ST", file: "pivot_ema_st_paper_trades.json" },
   simple930: { broker: "zerodha", label: "SIMPLE_9:30", file: "simple930_paper_trades.json" },
@@ -99,7 +99,11 @@ const STRATEGIES = {
 };
 
 
-const BROKER_ENV = { zerodha: "ZERODHA_INV_AMOUNT", fyers: "FYERS_INV_AMOUNT" };
+const BROKER_ENV = { zerodha: "FYERS_INV_AMOUNT", fyers: "FYERS_INV_AMOUNT" };
+// Every order goes through Fyers now, so every paper strategy draws from the
+// one Fyers pool. A strategy's own `broker` field still picks its charge rates;
+// it no longer picks a pool.
+const POOL = "fyers";
 
 // key -> { blocks: Map<slot, {cost, meta}>, sessionPnl, filePnlEpoch }
 // `slot` is the position's symbol for additive blocks, or SINGLE for the one
@@ -146,8 +150,8 @@ function estimatedPremium(strategyKey) {
 
 // 0 is a real setting (no money → every entry refused); only blank/garbage
 // falls back to the default.
-function baseCapital(broker) {
-  const v = parseFloat(process.env[BROKER_ENV[broker]] || "100000");
+function baseCapital() {
+  const v = parseFloat(process.env.FYERS_INV_AMOUNT || "100000");
   return Number.isFinite(v) && v >= 0 ? v : 100000;
 }
 
@@ -163,7 +167,7 @@ function register(key, { broker, label, file } = {}) {
 }
 
 function brokerOf(key) {
-  return STRATEGIES[key] ? STRATEGIES[key].broker : null;
+  return STRATEGIES[key] ? POOL : null;
 }
 
 // ── Realized P&L (derived from the canonical paper-trade files) ──────────────
@@ -246,12 +250,11 @@ function blockedFor(key) {
  * @returns {{broker:string, base:number, realized:number, blocked:number,
  *            available:number, positions:Array}}
  */
-function getPool(broker) {
-  const base = baseCapital(broker);
+function getPool(broker = POOL) {
+  const base = baseCapital();
   let realized = 0, blocked = 0;
   const positions = [];
   for (const [key, def] of Object.entries(STRATEGIES)) {
-    if (def.broker !== broker) continue;
     realized += realizedFor(key);
     const s = _live.get(key);
     if (!s) continue;
@@ -272,7 +275,7 @@ function getPool(broker) {
 }
 
 function snapshot() {
-  return { zerodha: getPool("zerodha"), fyers: getPool("fyers") };
+  return { fyers: getPool(POOL) };
 }
 
 // ── Gate ─────────────────────────────────────────────────────────────────────
@@ -509,7 +512,7 @@ module.exports = {
   gate,               // the hard entry gate — ok:false means DO NOT enter
   noteShortfall,      // record an entry the pool refused
   getAlerts,          // dashboard banner feed
-  snapshot,           // both brokers, for /realtime/capital
+  snapshot,           // the one Fyers pool, for /realtime/capital
   block,              // reserve on entry
   updateBlock,        // correct the reservation once the real premium lands
   release,            // free on exit and book the P&L

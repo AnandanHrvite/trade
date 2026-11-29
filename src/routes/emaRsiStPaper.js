@@ -84,7 +84,7 @@ const _own = (k) => (rt.home ? process.env[`EMA_RSI_ST_${k}`] : _env(`${PREFIX}_
 const _pairEngine = rt.home ? null : strategy1.forPrefix(PREFIX);
 function _engine() { return rt.home ? getActiveStrategy() : _pairEngine; }
 // Paper capital pool of this pair's broker (NIFTY: Zerodha; other markets: Fyers).
-const CAP_ENV = (rt.home ? rt.strategy.broker : pair.broker) === "fyers" ? "FYERS_INV_AMOUNT" : "ZERODHA_INV_AMOUNT";
+const CAP_ENV = "FYERS_INV_AMOUNT";   // one paper money pool (Fyers) for every strategy
 // Spot symbol the candles are built from — resolved at /start (MCX: the series' future).
 let _spotSym = null;
 const SPOT = () => _spotSym || rt.spotSymbol();

@@ -140,7 +140,7 @@ function earlyCfgTrigger() {
 // ── Config readers (Settings mutates process.env live — never cache) ─────────
 function _startCapital() {
   if (!rt.home) return parseFloat(process.env.FYERS_INV_AMOUNT || "100000");
-  return parseFloat(process.env.ZERODHA_INV_AMOUNT || process.env.FYERS_INV_AMOUNT || "100000");
+  return parseFloat(process.env.FYERS_INV_AMOUNT || "100000");
 }
 /** The rule is ONE trade a day — part of the entry definition, not a setting. */
 const TRADES_PER_DAY = 1;

@@ -149,7 +149,7 @@ function _historyLagMs() {
 }
 /** Paper capital of this pair's broker (NIFTY: Zerodha, else Fyers; other markets: Fyers). */
 function _startCap() {
-  if (rt.home) return parseFloat(process.env.ZERODHA_INV_AMOUNT || process.env.FYERS_INV_AMOUNT || "100000");
+  if (rt.home) return parseFloat(process.env.FYERS_INV_AMOUNT || "100000");
   return parseFloat(process.env.FYERS_INV_AMOUNT || "100000");
 }
 

@@ -109,7 +109,7 @@ const SPOT = () => (rt.home ? NIFTY_INDEX_SYMBOL : rt.spotSymbol());
 // is the old read there.
 const PV = (k) => (rt.home ? undefined : pairs.envGet(`${PREFIX}_${k}`));
 // Starting capital: NIFTY's Zerodha book as always; another market draws on the Fyers pool.
-const CAP_ENV = (rt.home ? rt.strategy.broker : pair.broker) === "fyers" ? "FYERS_INV_AMOUNT" : "ZERODHA_INV_AMOUNT";
+const CAP_ENV = "FYERS_INV_AMOUNT";   // one paper money pool (Fyers) for every strategy
 rt.registerCapital();
 const PT_FILE  = path.join(DATA_DIR, rt.tradesFile);
 

@@ -98,7 +98,7 @@ function _plOn() { return tradeGuards.PROFIT_LOCK_ENABLED; }
 function _tradeAmount() { const v = parseFloat(process.env.GAP_RUNAWAY_STK_TRADE_AMOUNT || "100000"); return Number.isFinite(v) && v > 0 ? v : 100000; }
 function _maxTrades()   { const v = parseInt(process.env.GAP_RUNAWAY_STK_MAX_TRADES || "3", 10); return Number.isFinite(v) && v >= 1 && v <= 20 ? v : 3; }
 function _universeKey() { return String(process.env.GAP_RUNAWAY_STK_UNIVERSE || "FNO").trim().toUpperCase() || "FNO"; }
-function getCapitalFromEnv() { const v = parseFloat(process.env.ZERODHA_INV_AMOUNT || "100000"); return Number.isFinite(v) && v > 0 ? v : 100000; }   // the shared Zerodha pool
+function getCapitalFromEnv() { const v = parseFloat(process.env.FYERS_INV_AMOUNT || "100000"); return Number.isFinite(v) && v > 0 ? v : 100000; }   // the shared Fyers pool
 function _cfg() { return engine.getConfig(PREFIX); }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────

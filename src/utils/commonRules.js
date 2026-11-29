@@ -15,7 +15,7 @@
 const registry = require("../config/strategyRegistry");
 
 // The Common Rules keys a strategy can override. Not here on purpose:
-// ZERODHA_INV_AMOUNT / FYERS_INV_AMOUNT (one shared broker pool) and STOCK_SL_*
+// FYERS_INV_AMOUNT (the one shared paper money pool) and STOCK_SL_*
 // (stock legs, not options).
 const KEYS = Object.freeze([
   "PROFIT_LOCK_ENABLED",

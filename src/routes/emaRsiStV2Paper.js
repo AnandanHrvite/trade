@@ -96,7 +96,7 @@ const ENG_PREFIX = rt.home ? undefined : PREFIX;
 const ENG = (o) => (rt.home ? o : Object.assign({ prefix: PREFIX }, o || {}));
 const _env = (k) => pairs.envGet(k);
 // Paper capital pool of this pair's broker (V2 NIFTY: Zerodha; other markets: Fyers).
-const CAP_ENV = (rt.home ? rt.strategy.broker : pair.broker) === "fyers" ? "FYERS_INV_AMOUNT" : "ZERODHA_INV_AMOUNT";
+const CAP_ENV = "FYERS_INV_AMOUNT";   // one paper money pool (Fyers) for every strategy
 // Spot symbol the candles are built from — resolved at /start (MCX: the series' future).
 let _spotSym = null;
 const SPOT = () => _spotSym || rt.spotSymbol();

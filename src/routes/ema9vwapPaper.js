@@ -83,7 +83,7 @@ const _env = (k) => pairs.envGet(k);
 const _bandMultRaw   = () => (rt.home ? (process.env.EMA9VWAP_BAND_MULT || "1") : (_env(`${PREFIX}_BAND_MULT`) || "1"));
 const _vwapAnchorRaw = () => (rt.home ? (process.env.EMA9VWAP_VWAP_SESSION_START || "09:15") : (_env(`${PREFIX}_VWAP_SESSION_START`) || "09:15"));
 // Paper capital pool of this pair's broker (NIFTY: Zerodha; other markets: Fyers).
-const CAP_ENV = (rt.home ? rt.strategy.broker : pair.broker) === "fyers" ? "FYERS_INV_AMOUNT" : "ZERODHA_INV_AMOUNT";
+const CAP_ENV = "FYERS_INV_AMOUNT";   // one paper money pool (Fyers) for every strategy
 // Spot symbol the candles are built from — resolved at /start (MCX: the series' future).
 let _spotSym = null;
 const SPOT = () => _spotSym || rt.spotSymbol();

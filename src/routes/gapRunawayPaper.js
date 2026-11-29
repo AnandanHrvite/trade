@@ -134,7 +134,7 @@ const IS_FUT = rt.isFutures === true;   // never on NIFTY (an options market)
 // trade.instrument: NIFTY options as always (the global INSTRUMENT does not apply).
 const TRADED_AS = () => (rt.home ? "NIFTY_OPTIONS" : rt.instrumentName());
 // Paper capital pool of this pair's broker (NIFTY: Zerodha; other markets: Fyers).
-const CAP_ENV = rt.home ? "ZERODHA_INV_AMOUNT" : (pair.broker === "fyers" ? "FYERS_INV_AMOUNT" : "ZERODHA_INV_AMOUNT");
+const CAP_ENV = "FYERS_INV_AMOUNT";   // one paper money pool (Fyers) for every strategy
 const BROKER  = rt.home ? "zerodha" : pair.broker;
 const BROKER_LABEL = BROKER === "zerodha" ? "Zerodha" : "Fyers";
 // Banner wording of what this instance trades.

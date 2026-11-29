@@ -44,28 +44,13 @@ function enabledStrategies() {
   return dashboardModel.sortByMarket(STRATEGY_DEFS.filter(s => dashboardModel.isOn({ modeFlag: s.modeFlag, defaultOn: !s.defaultOff })));
 }
 
-// Broker investment pools: each strategy's paper P&L draws from one shared pool.
-// The pool is the registry's capitalPool broker (Fyers candles + Zerodha
-// orders count as ZERODHA).
-const BROKER_OF = Object.fromEntries(require("../config/strategyRegistry").all()
-  .map(s => [s.key, s.broker.toUpperCase()])
-  .concat(require("../config/pairs").runnable().map(p => [p.envPrefix, p.broker.toUpperCase()])));
-const brokerOfKey = (key) => BROKER_OF[key];
+// Paper money pool: every strategy's paper P&L draws from the one Fyers pool
+// (all orders go through Fyers) — same pool capitalPool gates on.
 function brokerPools(strategies) {
   // Same fallback as capitalPool.baseCapital — the ribbon must show the amount the gate uses.
   const inv = (v) => (n => Number.isFinite(n) && n >= 0 ? n : 100000)(parseFloat(v || '100000'));
-  const z = inv(process.env.ZERODHA_INV_AMOUNT);
-  const f = inv(process.env.FYERS_INV_AMOUNT);
-  const pools = [];
-  // sub = the enabled strategies actually routed to that broker, never a
-  // hardcoded list (it went stale every time a strategy was added).
-  const subOf = (broker) => strategies.filter(s => brokerOfKey(s.key) === broker)
-                                      .map(s => s.title).join(' \u00b7 ');
-  const zSub = subOf('ZERODHA');
-  const fSub = subOf('FYERS');
-  if (zSub) pools.push({ id:'ZERODHA', label:'ZERODHA', sub:zSub, inv:z });
-  if (fSub) pools.push({ id:'FYERS', label:'FYERS', sub:fSub, inv:f });
-  return pools;
+  const sub = strategies.map(s => s.title).join(' \u00b7 ');
+  return sub ? [{ id:'FYERS', label:'FYERS', sub, inv: inv(process.env.FYERS_INV_AMOUNT) }] : [];
 }
 
 // Capital-pool poll — per-broker money and any entry the pool could not fund.
