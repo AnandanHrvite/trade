@@ -385,7 +385,7 @@ function renderDashboard() {
     .brk-pair .brk-wallet:empty { display:none; }
     .brk-pair .brk-action { padding:3px 8px; font-size:0.7rem; }
     @media (max-width:640px) { .dash-toolbar { flex-direction:column; align-items:stretch; } .dash-toolbar > .dh-links { margin:0; }
-      .brk-pair > .brk-row { flex:1 1 0; min-height:44px; } .brk-pair .brk-action.login { flex:0 0 auto; min-height:36px; } .brk-pair .brk-action.sync { flex:0 0 auto; min-height:36px; } }
+      .brk-pair > .brk-row { flex:1 1 100%; min-height:44px; } .brk-pair .brk-action.login { flex:0 0 auto; min-height:36px; } .brk-pair .brk-action.sync { flex:0 0 auto; min-height:36px; } }
     .page > .dh-h { margin:10px 0 0; }
 
     /* ── BROKER CONNECTIONS — compact single-line rows ── */
@@ -458,7 +458,8 @@ function renderDashboard() {
     }
     .brk-action.re-login { color:var(--muted-1,#8ba1c2); }
     .brk-action.re-login:hover { color:#60a5fa; }
-    .brk-action.sync { font-family:inherit; cursor:pointer; background:transparent; border:1px solid currentColor; color:#60a5fa; padding:3px 8px; }
+    /* Fixed width so the busy/done label never resizes the chip row. */
+    .brk-action.sync { font-family:inherit; cursor:pointer; background:transparent; border:1px solid currentColor; color:#60a5fa; padding:3px 0 !important; width:5.2em; text-align:center; overflow:hidden; box-sizing:border-box; }
     .brk-action.sync:hover { filter:brightness(1.2); }
     .brk-action.sync:disabled { opacity:0.6; cursor:wait; }
     :root[data-theme="light"] .brk-action.sync { color:#2563eb; }
@@ -908,9 +909,9 @@ ${buildSidebar('dashboard', false)}
         var r = await secretFetch('/pnl-history/manual/sync', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ broker: broker }) });
         if (!r) { btn.textContent = old; return; }
         var j = await r.json();
-        if (!j.success) { btn.textContent = '✕ Failed'; btn.title = j.error || 'Sync failed'; alert((broker === 'kite' ? 'Zerodha' : 'Fyers') + ' sync failed: ' + (j.error || 'unknown error')); }
-        else { btn.textContent = '✓ ' + (j.imported || 0) + ' new'; btn.title = 'Synced: ' + (j.imported || 0) + ' new, ' + (j.updated || 0) + ' updated'; }
-      } catch (e) { btn.textContent = '✕ Failed'; btn.title = e.message; }
+        if (!j.success) { btn.textContent = '✕ Fail'; btn.title = j.error || 'Sync failed'; alert((broker === 'kite' ? 'Zerodha' : 'Fyers') + ' sync failed: ' + (j.error || 'unknown error')); }
+        else { btn.textContent = '✓ Done'; btn.title = 'Synced: ' + (j.imported || 0) + ' new, ' + (j.updated || 0) + ' updated'; }
+      } catch (e) { btn.textContent = '✕ Fail'; btn.title = e.message; }
       btn.disabled = false;
       setTimeout(function(){ btn.textContent = old; }, 4000);
     }
