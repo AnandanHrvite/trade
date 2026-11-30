@@ -406,13 +406,15 @@ ${sidebar}
   <!-- ② Open positions, grouped by market. A card is shown only while that
        strategy holds a position (or its endpoint is dead); a strategy that
        traded and is flat again is in the summary below. -->
-  <div class="dh-h"><h2>Open positions</h2><span class="dh-h-note" id="open-count"></span></div>
+  <!-- After hours (nothing running, past 15:30 or a weekend) the whole board is
+       hidden — see afterHoursNow. -->
+  <div class="dh-h" id="open-head"${stopHidden ? ' hidden' : ''}><h2>Open positions</h2><span class="dh-h-note" id="open-count"></span></div>
 ${cardsHtml}
   <div class="cards-empty" id="cards-empty" hidden>No open positions right now — a card appears here while a strategy is holding one. Today's trades are in the summary below.</div>
 
   <!-- ③ Today by market — every strategy with a position or a trade today, a
        subtotal on each market row and the grand TOTAL at the bottom. -->
-  <div class="dh-h"><h2>Today by market</h2><span class="dh-h-note">Open + closed P&amp;L</span></div>
+  <div class="dh-h"><h2>Today by market</h2><span class="dh-h-note" id="rollup-note">${stopHidden ? 'Closed P&amp;L' : 'Open + closed P&amp;L'}</span></div>
   <div id="rollup-body"><div class="dh-sum-empty">Loading…</div></div>
 
   ${widgetsOn ? `<!-- ③b Session analytics — today's closed paper trades only (empty until
@@ -420,7 +422,7 @@ ${cardsHtml}
   <div class="dh-h"><h2>Session analytics</h2><span class="dh-h-note" id="dw-rt-note">Closed paper trades · market filter above</span></div>
   <div class="dw-top">${dashboardWidgets.perfHTML()}</div>
   ${dashboardWidgets.gridHTML({ head: false, cols4: true,
-      only: ['dwDD', 'dwHour', 'dwBoard', 'dwRecent', 'dwSide', 'dwExit', 'dwHealth'] })}` : ''}
+      only: ['dwSide', 'dwDD', 'dwHour', 'dwBoard', 'dwRecent', 'dwExit'] })}` : ''}
 
 </main>
 
@@ -738,9 +740,11 @@ function renderCardsEmpty() {
     open += n;
     if (cur === 'ALL' || cur === m.key) openHere += n;
   }
+  const head = document.getElementById('open-head');
+  if (head) head.hidden = afterHoursNow && open === 0;
   const box = document.getElementById('cards-empty');
   if (box) {
-    box.hidden = openHere > 0;
+    box.hidden = openHere > 0 || (afterHoursNow && open === 0);
     const where = cur === 'ALL' ? '' : ' in ' + ((MARKETS.find(m => m.key === cur) || {}).label || cur);
     box.textContent = 'No open positions' + where + ' right now'
       + (cur !== 'ALL' && open > openHere ? ' — ' + (open - openHere) + ' open in other markets (tap All markets).' : ' — a card appears here while a strategy is holding one.');
@@ -770,10 +774,14 @@ function rollupRows(all) {
 }
 
 let lastAll = null;
+let afterHoursNow = ${stopHidden};   // set on every poll (see poll())
 function renderRollup(all) {
   if (!all) return;
   const box = document.getElementById('rollup-body');
-  const out = dhSummary(rollupRows(all), MARKETS, { market: dhMarket() });
+  // After hours: closed P&L only — Status / Open P&L / Today total add nothing.
+  const out = dhSummary(rollupRows(all), MARKETS, { market: dhMarket(), closedOnly: afterHoursNow });
+  const note = document.getElementById('rollup-note');
+  if (note) note.textContent = afterHoursNow ? 'Closed P&L' : 'Open + closed P&L';
   if (box) box.innerHTML = out.html || '<div class="dh-sum-empty">No strategy is enabled for this market.</div>';
 }
 
@@ -902,6 +910,7 @@ async function poll() {
   const pulse = document.getElementById('pulse');
   if (pulse) pulse.classList.toggle('stale', STRATEGY_KEYS.length > 0 && STRATEGY_KEYS.every(k => !all[k]));
   renderNseStart(all);
+  afterHoursNow = !nseStartWindow() && !STRATEGY_KEYS.some(k => all[k] && (all[k].running || openPositionsOf(all[k]).length));
   renderCardsEmpty();
   renderHero(all);
   renderRollup(all);

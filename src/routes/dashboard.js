@@ -1008,7 +1008,9 @@ ${buildSidebar('dashboard', false)}
   <!-- ① TODAY'S P&L — big total, one chip per market (tap = filter to it). -->
   <!-- Leave day (weekend / NSE holiday): no expiry quick-edit and no ₹0 hero —
        nothing trades today. Expiry is still editable in Settings. -->
-  ${_leaveDay ? '' : dashboardUI.heroHTML(_dashMarkets, { sub: 'Loading…' })}
+  <!-- Shown only while the market is live (_heroLive): after the close the
+       Performance board below already carries today's P&L. -->
+  ${_leaveDay ? '' : `<div id="dashHeroWrap" hidden>${dashboardUI.heroHTML(_dashMarkets, { sub: 'Loading…' })}</div>`}
 
   <div class="dw-top${analyticsPanelOn && widgetsOn ? ' dw-two' : ''}">
   ${analyticsPanelOn ? `
@@ -1624,6 +1626,8 @@ async function loadDashCumCharts(){
 var _heroLive = null;
 function _istToday(){ return new Date().toLocaleDateString('en-CA', { timeZone:'Asia/Kolkata' }); }
 function _paintHero(){
+  var wrap = document.getElementById('dashHeroWrap');
+  if (wrap) wrap.hidden = !_heroLive;
   if (_heroLive) { dhHero(_heroLive.byMarket, _heroLive.sub); return; }
   var all = _dcData.paper;
   if (!all) return;
