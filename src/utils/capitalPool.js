@@ -432,7 +432,9 @@ function getAlerts(sinceMs) {
  */
 function block(strategyKey, cost, meta = {}, opts = {}) {
   try {
-    if (opts.sim || _inReplay(strategyKey) || !isEnabled(strategyKey) || !brokerOf(strategyKey)) return;
+    // Blocked even with the gate OFF: "off" means entries are never refused,
+    // not that the money vanishes — the ribbon's "In use" must still show it.
+    if (opts.sim || _inReplay(strategyKey) || !brokerOf(strategyKey)) return;
     const need = Number(cost);
     if (!Number.isFinite(need) || need <= 0) return;
     const s = _liveOf(strategyKey);

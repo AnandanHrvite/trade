@@ -415,13 +415,12 @@ ${cardsHtml}
   <div class="dh-h"><h2>Today by market</h2><span class="dh-h-note">Open + closed P&amp;L</span></div>
   <div id="rollup-body"><div class="dh-sum-empty">Loading…</div></div>
 
-  ${widgetsOn ? `<!-- ③b Session analytics — today's closed paper trades (the last session
-       when nothing has traded today), market filter above; Daily P&L covers
-       the last 10 sessions for context. Same widgets as the Dashboard. -->
+  ${widgetsOn ? `<!-- ③b Session analytics — today's closed paper trades only (empty until
+       the first trade closes), market filter above. Same widgets as the Dashboard. -->
   <div class="dh-h"><h2>Session analytics</h2><span class="dh-h-note" id="dw-rt-note">Closed paper trades · market filter above</span></div>
   <div class="dw-top">${dashboardWidgets.perfHTML()}</div>
-  ${dashboardWidgets.gridHTML({ head: false, cols4: true, dailyTitle: 'Daily P&amp;L · last 10 sessions',
-      only: ['dwDD', 'dwHour', 'dwBoard', 'dwRecent', 'dwDaily', 'dwSide', 'dwExit', 'dwHealth'] })}` : ''}
+  ${dashboardWidgets.gridHTML({ head: false, cols4: true,
+      only: ['dwDD', 'dwHour', 'dwBoard', 'dwRecent', 'dwSide', 'dwExit', 'dwHealth'] })}` : ''}
 
 </main>
 
@@ -1206,8 +1205,8 @@ updateOpenLinks();
 dhMarketInit(MARKETS.map(m => m.key), () => { renderCardsEmpty(); renderRollup(lastAll); if (window._dwRepaint) window._dwRepaint(); });
 
 // ── Session analytics widgets — closed paper trades, re-read every 60 s ──────
-// Today's trades, or the last session's when nothing has closed today, so a
-// quiet morning or a weekend still shows the most recent day rather than zeros.
+// Today's trades only: before the first exit of the day (or on a holiday) the
+// widgets show their empty state, never an older session's numbers.
 // A failed fetch keeps the last good list on screen.
 (function () {
   if (typeof window.dwRender !== 'function') return;
@@ -1218,15 +1217,10 @@ dhMarketInit(MARKETS.map(m => m.key), () => { renderCardsEmpty(); renderRollup(l
     if (!all) return;
     const trades = all.filter(inMkt);
     const today = istToday();
-    const dates = Array.from(new Set(trades.map(t => t.date).filter(Boolean))).sort();
-    const day = dates.indexOf(today) >= 0 ? today : (dates[dates.length - 1] || today);
-    const sess = trades.filter(t => t.date === day);
-    const from = dates.slice(-10)[0];
-    const daily = from ? trades.filter(t => t.date >= from) : [];
-    const dm = day.split('-').reverse().slice(0, 2).join('/');
-    window.dwRender(sess, { note: day === today ? 'Today · paper' : 'Last session ' + dm + ' · paper', daily });
+    const sess = trades.filter(t => t.date === today);
+    window.dwRender(sess, { note: 'Today · paper' });
     const n = document.getElementById('dw-rt-note');
-    if (n) n.textContent = (day === today ? 'Today' : 'Last session ' + dm) + ' · closed paper trades · market filter above';
+    if (n) n.textContent = 'Today · closed paper trades · market filter above';
   }
   async function load() {
     if (document.hidden) return;
