@@ -65,9 +65,13 @@ function safetyConfig() {
 const TRANSIENT_CODES = new Set([
   "ETIMEDOUT", "ESOCKETTIMEDOUT", "ECONNRESET", "ECONNREFUSED",
   "ENOTFOUND", "EAI_AGAIN", "EPIPE", "EHOSTUNREACH", "ENETUNREACH",
+  "ECONNABORTED",
 ]);
+// "econnaborted" / "no response from server": how an axios timeout reaches us
+// through the Fyers SDK ({s:"error", message:"ECONNABORTED"}) and kiteconnect.
 const TRANSIENT_MSG = [
   "timeout", "socket hang up", "network", "econnreset", "etimedout",
+  "econnaborted", "no response from server",
   "getaddrinfo", "dns", "request failed", "503", "502", "504",
   "rate limit", "too many requests", "throttle",
 ];
@@ -107,6 +111,7 @@ function isConnectPhaseError(err) {
 // breaker and then trap a live position behind it.
 const INFRA_MSG = [
   "timeout", "timed out", "socket hang up", "network", "econnreset", "etimedout",
+  "econnaborted", "no response from server",
   "econnrefused", "getaddrinfo", "eai_again", "epipe", "ehostunreach", "enetunreach",
   "502", "503", "504", "bad gateway", "service unavailable", "gateway timeout",
 ];

@@ -122,9 +122,11 @@ function _loginOtpMobile() {
 function _loginOtpReady() {
   return _loginOtpMobile().length >= 6 && telegramConfigured();
 }
+// The app terminates HTTPS itself (no reverse proxy), so X-Forwarded-For is
+// whatever the client typed — trusting it let one IP reset the login and write
+// rate limits by sending a fresh header per request. Use the TCP peer only.
 function _clientIp(req) {
-  return req.headers["x-forwarded-for"]?.split(",")[0]?.trim()
-      || req.socket?.remoteAddress || "unknown";
+  return req.socket?.remoteAddress || "unknown";
 }
 function _sha256(s) { return crypto.createHash("sha256").update(String(s)).digest("hex"); }
 
@@ -167,13 +169,15 @@ function _recordLoginAttempt(req, ip, result, passwordShown) {
     const geoUrl = `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=lat,lon,city,status`;
     const geoReq = require("http").get(geoUrl, { timeout: 3000 }, (geoRes) => {
       let body = "";
+      let done = false;
+      geoRes.on("error", () => { if (!done) { done = true; loginLogStore.addEntry(entry); } });
       geoRes.on("data", c => body += c);
       geoRes.on("end", () => {
         try {
           const g = JSON.parse(body);
           if (g.status === "success") { entry.lat = g.lat; entry.lon = g.lon; entry.city = g.city || null; }
         } catch {}
-        loginLogStore.addEntry(entry);
+        if (!done) { done = true; loginLogStore.addEntry(entry); }
       });
     });
     geoReq.on("error", () => loginLogStore.addEntry(entry));
@@ -547,8 +551,7 @@ app.post("/login", (req, res) => {
   const secret = process.env.LOGIN_SECRET;
   if (!secret) return res.redirect("/");
 
-  const ip = req.headers["x-forwarded-for"]?.split(",")[0]?.trim()
-           || req.socket?.remoteAddress || "unknown";
+  const ip = _clientIp(req);
 
   // Rate limit check
   const now    = Date.now();
@@ -946,7 +949,7 @@ const OPEN_PATHS = [
   "/api/market-snapshot",   // read-only NIFTY / BANK NIFTY / VIX quotes (dashboard ticker)
   "/login-logs",            // login attempts viewer (failed + demo)
   "/login-logs/data",       // login logs JSON data
-  "/login-logs/clear",      // reset login logs
+  // NOTE: POST /login-logs/clear is intentionally protected — it wipes the brute-force record
   "/settings",              // settings page (read-only view)
   "/settings/data",         // AJAX poll for current values
   "/settings/markets",      // read-only next expiry per market (Settings → Markets)
@@ -1249,8 +1252,7 @@ app.use((req, res, next) => {
   if (m !== "POST" && m !== "PUT" && m !== "DELETE" && m !== "PATCH") return next();
   // Login + deploy webhook have their own protections; skip them here.
   if (req.path === "/login" || req.path === "/deploy/webhook") return next();
-  const ip = req.headers["x-forwarded-for"]?.split(",")[0]?.trim()
-           || req.socket?.remoteAddress || "unknown";
+  const ip = _clientIp(req);
   if (_rateLimitOk(ip)) return next();
   console.warn(`🚫 [RATE] ${m} ${req.path} rate-limited for ${ip}`);
   res.set("Retry-After", "5");
@@ -1660,11 +1662,24 @@ function writeCrashMarker(kind, err) {
 
 function truncate(s, n) { return (s && s.length > n) ? s.slice(0, n) + "…" : (s || ""); }
 
+// The process keeps running after a rejection, so alert with the ASYNC sender:
+// sendTelegramSync blocks the event loop up to 5s per call, and a burst of
+// rejections (broker outage) froze tick processing for N×5s. Same message is
+// alerted at most once per minute; the console line is always written.
+const _rejectionAlertAt = new Map(); // message -> last alert ms
 process.on("unhandledRejection", (reason, promise) => {
   const err = reason instanceof Error ? reason : new Error(String(reason));
   console.error(`[UnhandledRejection] ${err.message}\n${err.stack || ""}`);
   writeCrashMarker("unhandledRejection", err);
-  try { sendTelegramSync(`🚨 UNHANDLED REJECTION\n${truncate(err.message, 300)}\n\nStack:\n${truncate(err.stack || "(no stack)", 600)}`); } catch (_) {}
+  const key = String(err.message).slice(0, 200);
+  const now = Date.now();
+  if (now - (_rejectionAlertAt.get(key) || 0) < 60_000) return;
+  _rejectionAlertAt.set(key, now);
+  if (_rejectionAlertAt.size > 200) _rejectionAlertAt.clear();
+  try {
+    Promise.resolve(sendTelegram(`🚨 UNHANDLED REJECTION\n${truncate(err.message, 300)}\n\nStack:\n${truncate(err.stack || "(no stack)", 600)}`))
+      .catch(() => {});
+  } catch (_) {}
 });
 
 process.on("uncaughtException", (err) => {

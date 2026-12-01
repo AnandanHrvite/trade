@@ -16,8 +16,8 @@
  *   otherwise → MIXED
  * NIFTY index has no volume, so no VWAP here.
  *
- * Cached 60 s (5-min candles change no faster) with concurrent calls joined —
- * any number of open tabs costs one Fyers history call per minute. Outside
+ * Cached until the next 5-min candle can exist, with concurrent calls joined —
+ * any number of open tabs costs one Fyers history call per 5 minutes. Outside
  * market hours it shows the last session. Never touches the tick socket.
  * ─────────────────────────────────────────────────────────────────────────────
  */
@@ -27,7 +27,6 @@ const { computeSuperTrend } = require("./supertrend");
 
 const SYMBOL = "NSE:NIFTY50-INDEX";
 const TF_MIN = 5;
-const TTL_MS = 60000;
 const ADX_RANGE = 20, ADX_STRONG = 25;
 
 let _cache = null, _at = 0, _inflight = null;
@@ -81,17 +80,35 @@ async function fetchClosed() {
   return all.filter((k) => k.time + TF_MIN * 60 <= now);
 }
 
+// A new closed candle can only appear at a 5-min boundary, so once the cache
+// holds the newest bar it stays good until the next boundary (+ a few seconds
+// for Fyers to publish). Until the newest bar shows up — publish lag, or after
+// hours — it retries on the short TTL, as before. The old flat 60 s TTL spent
+// 4 of every 5 history calls on unchanged candles.
+const RETRY_TTL_MS = 60000;
+const BAR_PUBLISH_LAG_MS = 15000;
+let _lastBarEndMs = 0;   // close time of the newest bar in the cached result
+function _cacheValid(now = Date.now()) {
+  if (!_cache) return false;
+  const barMs = TF_MIN * 60000;
+  const boundary = Math.floor(_at / barMs) * barMs;
+  if (_lastBarEndMs >= boundary) return now < boundary + barMs + BAR_PUBLISH_LAG_MS;
+  return now - _at < RETRY_TTL_MS;
+}
+
 async function getTrend() {
-  if (_cache && Date.now() - _at < TTL_MS) return _cache;
+  if (_cacheValid()) return _cache;
   if (!process.env.ACCESS_TOKEN) {
     return _cache ? { ..._cache, stale: true } : { success: false, error: "Fyers not connected — log in to see the trend" };
   }
   if (_inflight) return _inflight;
   _inflight = (async () => {
     try {
-      const out = evaluate(await fetchClosed());
+      const closed = await fetchClosed();
+      const out = evaluate(closed);
       if (!out.success) throw new Error(out.error);
       _cache = out; _at = Date.now();
+      _lastBarEndMs = (closed[closed.length - 1].time + TF_MIN * 60) * 1000;
       return out;
     } catch (err) {
       if (_cache) return { ..._cache, stale: true };

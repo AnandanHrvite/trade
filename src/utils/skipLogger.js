@@ -73,8 +73,12 @@ function _prefix(mode) {
   return p;
 }
 
+// The date lands in a file path and arrives from URL params (/download/skips/:date),
+// so anything but YYYY-MM-DD is refused — "../../x" used to read any *.jsonl.
+const _DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 function filePathFor(mode, dateStr) {
   const ds = dateStr || istDateString();
+  if (!_DATE_RE.test(ds)) throw new Error(`skipLogger: bad date "${String(ds).slice(0, 40)}"`);
   return path.join(SKIPS_DIR, `${_prefix(mode)}${ds}.jsonl`);
 }
 
@@ -139,7 +143,8 @@ function appendSkipLog(mode, entry) {
  * Returns an array of parsed objects (skipping malformed lines).
  */
 function readDailySkips(mode, dateStr) {
-  const fp = filePathFor(mode, dateStr);
+  let fp;
+  try { fp = filePathFor(mode, dateStr); } catch (_) { return []; }
   let text;
   try { text = fs.readFileSync(fp, "utf-8"); }
   catch (_) { return []; }

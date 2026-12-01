@@ -22,6 +22,7 @@ const {
   guardedCall, withRetry, withCautiousRetry, breakerStatus, safetyConfig,
   isUncertainWriteError,
 } = require("../utils/brokerSafety");
+const { fyersErrText } = require("../utils/fyersErr");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Auth helpers
@@ -113,10 +114,10 @@ async function placeMarketOrder(fyersSymbol, side, qty, orderTag = "BB_RSI", { i
     { bypassOpen: !!isExit });
 
     if (response && response.s === "ok" && response.id) {
-      console.log(`[FyersBroker] Order SUCCESS — ${sideLabel} ${qty} × ${fyersSymbol} | OrderID: ${response.id}`);
+      console.log(`[FyersBroker] Order SUCCESS — ${sideLabel} ${qty} × ${fyersSymbol} (${orderTag}) | OrderID: ${response.id}`);
       return { success: true, orderId: response.id, raw: response };
     }
-    console.warn(`[FyersBroker] Order FAILED — ${sideLabel} ${qty} × ${fyersSymbol} | response: ${JSON.stringify(response).slice(0, 200)}`);
+    console.warn(`[FyersBroker] Order FAILED — ${sideLabel} ${qty} × ${fyersSymbol} (${orderTag}) | response: ${JSON.stringify(response).slice(0, 200)}`);
     return {
       success: false,
       orderId: null,
@@ -124,12 +125,12 @@ async function placeMarketOrder(fyersSymbol, side, qty, orderTag = "BB_RSI", { i
     };
   } catch (err) {
     const uncertain = isUncertainWriteError(err);
-    console.error(`[FyersBroker] Order EXCEPTION — ${sideLabel} ${qty} × ${fyersSymbol}: ${err.message}${uncertain ? " (OUTCOME UNKNOWN — order may be live)" : ""}`);
+    console.error(`[FyersBroker] Order EXCEPTION — ${sideLabel} ${qty} × ${fyersSymbol} (${orderTag}): ${fyersErrText(err)}${uncertain ? " (OUTCOME UNKNOWN — order may be live)" : ""}`);
     return {
       success: false,
       orderId: null,
       uncertain,
-      raw: { error: err.message || String(err) },
+      raw: { error: fyersErrText(err) },
     };
   }
 }
@@ -177,8 +178,8 @@ async function placeSLMOrder(fyersSymbol, side, qty, triggerPrice, { isFutures =
     console.warn(`[FyersBroker] SL-M FAILED — ${sideLabel} ${qty} × ${fyersSymbol} | ${JSON.stringify(response).slice(0, 200)}`);
     return { success: false, orderId: null, raw: response || { error: "Unknown" } };
   } catch (err) {
-    console.error(`[FyersBroker] SL-M EXCEPTION — ${fyersSymbol}: ${err.message}`);
-    return { success: false, orderId: null, uncertain: isUncertainWriteError(err), raw: { error: err.message } };
+    console.error(`[FyersBroker] SL-M EXCEPTION — ${fyersSymbol}: ${fyersErrText(err)}`);
+    return { success: false, orderId: null, uncertain: isUncertainWriteError(err), raw: { error: fyersErrText(err) } };
   }
 }
 
@@ -198,8 +199,8 @@ async function modifySLMOrder(orderId, newTriggerPrice) {
     else console.warn(`[FyersBroker] SL-M modify FAILED — ${orderId} | ${JSON.stringify(response).slice(0, 200)}`);
     return { success: ok, raw: response };
   } catch (err) {
-    console.error(`[FyersBroker] SL-M modify EXCEPTION — ${orderId}: ${err.message}`);
-    return { success: false, raw: { error: err.message } };
+    console.error(`[FyersBroker] SL-M modify EXCEPTION — ${orderId}: ${fyersErrText(err)}`);
+    return { success: false, raw: { error: fyersErrText(err) } };
   }
 }
 
@@ -218,7 +219,7 @@ async function getOrders() {
     }
     return [];
   } catch (err) {
-    console.error("Fyers getOrders error:", err.message);
+    console.error("Fyers getOrders error:", fyersErrText(err));
     return [];
   }
 }
@@ -234,7 +235,7 @@ async function getPositions() {
     }
     return { netPositions: [] };
   } catch (err) {
-    console.error("Fyers getPositions error:", err.message);
+    console.error("Fyers getPositions error:", fyersErrText(err));
     return { netPositions: [] };
   }
 }
@@ -266,8 +267,8 @@ async function cancelOrder(orderId, { isExit = false } = {}) {
     else console.warn(`[FyersBroker] Cancel FAILED — ${orderId} | ${JSON.stringify(response).slice(0, 200)}`);
     return { success: ok, raw: response };
   } catch (err) {
-    console.error(`[FyersBroker] Cancel EXCEPTION — ${orderId}: ${err.message}`);
-    return { success: false, uncertain: isUncertainWriteError(err), raw: { error: err.message } };
+    console.error(`[FyersBroker] Cancel EXCEPTION — ${orderId}: ${fyersErrText(err)}`);
+    return { success: false, uncertain: isUncertainWriteError(err), raw: { error: fyersErrText(err) } };
   }
 }
 
@@ -285,8 +286,8 @@ async function exitPosition(symbol) {
     else console.warn(`[FyersBroker] Exit FAILED — ${symbol} | ${JSON.stringify(response).slice(0, 200)}`);
     return { success: ok, raw: response };
   } catch (err) {
-    console.error(`[FyersBroker] Exit EXCEPTION — ${symbol}: ${err.message}`);
-    return { success: false, uncertain: isUncertainWriteError(err), raw: { error: err.message } };
+    console.error(`[FyersBroker] Exit EXCEPTION — ${symbol}: ${fyersErrText(err)}`);
+    return { success: false, uncertain: isUncertainWriteError(err), raw: { error: fyersErrText(err) } };
   }
 }
 

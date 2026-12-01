@@ -107,9 +107,31 @@ function _logEvent(evt) {
 
 // ── Real-position persistence (atomic tmp → rename) ──────────────────────────
 // Only LIVE (real-broker) records are written; simulator records never touch disk.
+// A missing file is normal (no real positions yet). Anything else — bad JSON,
+// EACCES — used to read as {} silently, so the boot orphan alert saw nothing and
+// the next _persist() rewrote the file without the other modes' real rows. Now a
+// corrupt file is moved aside (kept for manual recovery) and the operator is told.
+let _posReadAlerted = false;
 function _readPosFile() {
-  try { const o = JSON.parse(fs.readFileSync(POS_FILE, "utf8")); return o && typeof o === "object" ? o : {}; }
-  catch (_) { return {}; }
+  let text;
+  try { text = fs.readFileSync(POS_FILE, "utf8"); }
+  catch (e) {
+    if (e.code === "ENOENT") return {};
+    console.error(`[LIVE] real-position file unreadable (${POS_FILE}): ${e.message}`);
+    if (!_posReadAlerted) {
+      _posReadAlerted = true;
+      _tg(`🚨 LIVE real-position file unreadable: ${e.message}\nCheck broker positions manually.`);
+    }
+    return {};
+  }
+  try { const o = JSON.parse(text); return o && typeof o === "object" ? o : {}; }
+  catch (e) {
+    const aside = `${POS_FILE}.corrupt-${Date.now()}`;
+    try { fs.renameSync(POS_FILE, aside); } catch (_) {}
+    console.error(`[LIVE] real-position file corrupt (${e.message}) — moved to ${aside}`);
+    _tg(`🚨 LIVE real-position file was corrupt — moved to ${path.basename(aside)}.\nCheck broker positions manually for orphans.`);
+    return {};
+  }
 }
 // Modes whose real records have been loaded into / written from memory own their
 // rows on disk; any other mode's rows are carried over untouched.

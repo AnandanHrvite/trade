@@ -55,6 +55,9 @@ const WRITABLE_SECRET_KEYS = new Set([
   "ZERODHA_API_SECRET", "ZERODHA_API_KEY",
 ]);
 
+// Env keys the Settings save must never write (see the save route).
+const _RESERVED_ENV_RE = /^(NODE_(?!ENV$)|NPM_|LD_|DYLD_)|^(PATH|HOME|SHELL|USER|PWD|TMPDIR|BASH_ENV|ENV)$/;
+
 /** A value that is only asterisks/bullets is a display mask, not a secret. */
 function isMaskedValue(v) {
   return /^[*•]+$/.test(String(v || "").trim());
@@ -2034,10 +2037,14 @@ function updateEnvFile(updates, deletes) {
 // ── GET /settings/data — JSON of current values ─────────────────────────────
 router.get("/data", (req, res) => {
   const envData = parseEnvFile();
-  // Mask sensitive keys
-  HIDDEN_KEYS.forEach(k => {
-    if (envData[k]) envData[k] = "••••••••";
-  });
+  // Mask sensitive keys. This route is in OPEN_PATHS (no API_SECRET), so it
+  // must not hand out API_SECRET / LOGIN_SECRET / webhook / token-sync secrets
+  // either — masking only HIDDEN_KEYS let a login cookie read the app secret.
+  for (const k of Object.keys(envData)) {
+    if (envData[k] && (HIDDEN_KEYS.includes(k) || /SECRET|TOKEN|PASSWORD|MOBILE/.test(k))) {
+      envData[k] = "••••••••";
+    }
+  }
   res.json({ success: true, data: envData });
 });
 
@@ -2085,14 +2092,21 @@ router.post("/save", (req, res) => {
   // used to slip past HIDDEN_KEYS and land on disk upper-cased.
   const safeUpdates = {};
   const badValueKeys = [];
+  const reservedKeys = [];
   if (updates && typeof updates === "object") {
     for (const [k, v] of Object.entries(updates)) {
       const key = String(k || "").trim().toUpperCase().replace(/[^A-Z0-9_]/g, "");
       if (!key) continue;
+      // Process/loader variables are not app settings: NODE_OPTIONS=--require x.js
+      // or a PATH prefix is inherited by every child (tar, pm2) — code execution.
+      if (_RESERVED_ENV_RE.test(key)) { reservedKeys.push(key); continue; }
       // A CR/LF in a value would inject extra KEY=VALUE lines into .env.
       if (/[\r\n]/.test(String(v ?? ""))) { badValueKeys.push(key); continue; }
       safeUpdates[key] = v;
     }
+  }
+  if (reservedKeys.length) {
+    return res.status(400).json({ success: false, error: `Refused to save — ${reservedKeys.join(", ")} is a system variable, not an app setting.` });
   }
   if (badValueKeys.length) {
     return res.status(400).json({ success: false, error: `Refused to save — line breaks are not allowed in a value (${badValueKeys.join(", ")}).` });

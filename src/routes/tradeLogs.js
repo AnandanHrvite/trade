@@ -391,8 +391,19 @@ router.get("/download", async (req, res) => {
   const filename = `${mode}_paper_trades_${date}.txt`;
   res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
-  fs.createReadStream(fp).pipe(res);
+  _pipeFile(fp, res);
 });
+
+// A file deleted between the exists-check and the open (paper reset, disk
+// clean-up) emits ENOENT on the stream; unhandled, that exits the process.
+function _pipeFile(fp, res) {
+  const rs = fs.createReadStream(fp);
+  rs.on("error", (e) => {
+    console.warn(`[trade-logs] download failed (${path.basename(fp)}): ${e.message}`);
+    if (!res.headersSent) res.status(404).end(); else res.destroy(e);
+  });
+  rs.pipe(res);
+}
 
 // ── GET /trade-logs/download-all — concat ALL daily JSONLs for a mode ───────
 // Oldest first so the resulting file reads as a chronological log.
@@ -601,7 +612,7 @@ router.get("/skips/download", async (req, res) => {
   const filename = `${mode}_paper_skips_${date}.txt`;
   res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
-  fs.createReadStream(fp).pipe(res);
+  _pipeFile(fp, res);
 });
 
 // ── GET /trade-logs/skips/download-all — concat ALL daily skip JSONLs ───────

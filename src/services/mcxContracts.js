@@ -70,6 +70,9 @@ function _download() {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => resolve(Buffer.concat(chunks).toString("utf-8")));
+      // A reset mid-body errors the response, not the request — unhandled, it
+      // is an uncaughtException (process exit).
+      res.on("error", reject);
     });
     req.on("timeout", () => req.destroy(new Error("symbol master download timed out")));
     req.on("error", reject);

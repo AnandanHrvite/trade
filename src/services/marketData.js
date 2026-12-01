@@ -224,9 +224,14 @@ function validateAndGetOptionSymbol(spot, side, mode, opts) {
  * again, as it always did). The nearest listed expiry only changes overnight, and
  * the caller re-checks staleness against the clock itself, so TTL reuse is safe.
  */
+// 10 min, not the 30 s quote TTL: the listed nearest expiry changes only
+// overnight, the caller drops a date whose session has ended, and this raw
+// options-chain call bypasses the Fyers rate limiter — at 30 s it fired on
+// almost every symbol resolution.
+const OPTION_CHAIN_EXPIRY_TTL_MS = 10 * 60000;
 function sharedOptionChainExpiry(underlyingKey, fn) {
   return share(`optionChainExpiry:${underlyingKey}`, fn, {
-    ttlMs: ttlMs(),
+    ttlMs: ttlMs() === 0 ? 0 : Math.max(ttlMs(), OPTION_CHAIN_EXPIRY_TTL_MS), // MARKET_DATA_TTL_SEC=0 still turns caching off
     cacheIf: (v) => v instanceof Date && !isNaN(v.getTime()),
   });
 }

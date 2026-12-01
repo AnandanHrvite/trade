@@ -330,7 +330,8 @@ router.get("/callback", async (req, res) => {
   const tokenValue = req.query.auth_code || req.query.request_token;
   const status     = req.query.status;
 
-  console.log("🔁 [Fyers] Callback params:", req.query);
+  // Never log the auth_code itself: with the app secret it is exchangeable for an access token.
+  console.log(`🔁 [Fyers] Callback: status=${status || "-"} auth_code=${tokenValue ? `<${String(tokenValue).length} chars>` : "missing"}`);
 
   if (status && status !== "success") {
     return res.status(400).send(buildErrorPage(
@@ -472,7 +473,8 @@ router.get("/zerodha/login", (req, res) => {
 
 router.get("/zerodha/callback", async (req, res) => {
   const { request_token, status } = req.query;
-  console.log("🔁 [Zerodha] Callback params:", req.query);
+  // Never log the request_token itself — it is exchangeable for an access token.
+  console.log(`🔁 [Zerodha] Callback: status=${status || "-"} request_token=${request_token ? `<${String(request_token).length} chars>` : "missing"}`);
 
   if (status !== "success" || !request_token) {
     return res.status(400).send(buildErrorPage(

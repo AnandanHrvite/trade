@@ -299,8 +299,8 @@ async function resetLogs() {
     secondConfirmText: 'Yes, clear all'
   });
   if (!ok) return;
-  var secret = new URLSearchParams(location.search).get('secret') || '';
-  fetch('/login-logs/clear' + (secret ? '?secret=' + secret : ''), { method: 'POST' })
+  // Gated by API_SECRET: wiping the log erases the brute-force evidence.
+  secretFetch('/login-logs/clear', { method: 'POST' })
     .then(function() { fetchLogs(1); });
 }
 

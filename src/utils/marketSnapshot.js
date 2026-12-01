@@ -3,7 +3,7 @@
  * ticker and Market card (GET /api/market-snapshot).
  * ─────────────────────────────────────────────────────────────────────────────
  * Read-only. One Fyers getQuotes call for all three symbols through the shared
- * quote hub (services/marketData), cached 5 s in session and 60 s outside it,
+ * quote hub (services/marketData), cached 30 s in session and 60 s outside it,
  * with concurrent requests joined — so any number of open dashboards costs at
  * most one quote call per TTL. Never touches the tick socket.
  * Outside market hours Fyers still answers with the last close and the day's
@@ -17,12 +17,14 @@ const SYMBOLS = [
   { key: "VIX",       label: "INDIA VIX",  sym: "NSE:INDIAVIX-INDEX" },
 ];
 
+const SESSION_TTL_MS = 30000;
+
 let _cache = null;     // last good payload
 let _at = 0;
 let _inflight = null;
 
 // Weekday 09:15–15:30 IST. Holidays are not checked — on a holiday this only
-// means a 5 s cache instead of 60 s; the prices themselves are just the last close.
+// means a 30 s cache instead of 60 s; the prices themselves are just the last close.
 function sessionOpen(now = Date.now()) {
   const ist = new Date(now + 19800000);
   const dow = ist.getUTCDay();
@@ -61,7 +63,10 @@ function shape(resp) {
 
 async function getSnapshot() {
   const open = sessionOpen();
-  const ttl = open ? 5000 : 60000;
+  // 30 s, not 5 s: the ticker is display-only, and at 5 s it alone spent ~12 of
+  // the ~5/min sustainable Fyers data budget, starving the strategies' history
+  // fetches every afternoon ("request limit reached").
+  const ttl = open ? SESSION_TTL_MS : 60000;
   const now = Date.now();
   if (_cache && now - _at < ttl) return _cache;
   if (!process.env.ACCESS_TOKEN) {

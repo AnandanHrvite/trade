@@ -56,6 +56,19 @@ const GROUP_BY_KEY = Object.fromEntries(GROUPS.map(g => [g.key, g]));
 
 const IGNORE_NAMES = new Set([".DS_Store", ".gitkeep"]);
 
+// Credential files that live in ~/trading-data next to the state files. The
+// view/download routes are in OPEN_PATHS (no API_SECRET), so these must never be
+// listed, viewed, downloaded or archived here — /token-sync/tokens is the gated
+// way to move a broker token.
+const SECRET_NAMES = new Set([
+  ".fyers_token", ".zerodha_token", ".google_drive.json",
+  "brokers.json", "login_attempts.json",
+]);
+function isSecretName(name) {
+  const base = path.basename(String(name || ""));
+  return SECRET_NAMES.has(base) || /token|secret|credential|\.pem$|\.key$/i.test(base);
+}
+
 // Strategy → display badge. The mode strings replay writes are "{strategy}-paper"
 // (e.g. "bb_rsi-paper"); we tag on the leading strategy token so a hash-named
 // replay-cache file can still be told apart by which engine produced it.
@@ -267,6 +280,7 @@ function resolveInGroup(group, rel) {
   const baseResolved = path.resolve(group.base);
   const abs = path.resolve(baseResolved, norm);
   if (abs !== baseResolved && !abs.startsWith(baseResolved + path.sep)) return null;
+  if (isSecretName(abs)) return null;
   return abs;
 }
 
@@ -278,7 +292,7 @@ function listFiles(group) {
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
     catch (_) { return; }
     for (const e of entries) {
-      if (IGNORE_NAMES.has(e.name)) continue;
+      if (IGNORE_NAMES.has(e.name) || isSecretName(e.name)) continue;
       const full = path.join(dir, e.name);
       const rel  = prefix ? prefix + "/" + e.name : e.name;
       if (e.isDirectory()) {
@@ -406,10 +420,19 @@ router.get("/download", (req, res) => {
   const key = String(req.query.group || "");
   if (!validGroup(key)) return res.status(400).send("bad group");
   const abs = resolveInGroup(GROUP_BY_KEY[key], String(req.query.path || ""));
-  if (!abs || !fs.existsSync(abs)) return res.status(404).send("file not found");
+  // isFile, not existsSync: a folder path (e.g. path=.) passed existsSync and
+  // the read stream's unhandled EISDIR killed the whole process.
+  let isFile = false;
+  try { isFile = !!abs && fs.statSync(abs).isFile(); } catch (_) {}
+  if (!isFile) return res.status(404).send("file not found");
   res.setHeader("Content-Disposition", `attachment; filename="${path.basename(abs)}"`);
   res.setHeader("Content-Type", "application/octet-stream");
-  fs.createReadStream(abs).pipe(res);
+  const rs = fs.createReadStream(abs);
+  rs.on("error", (e) => {
+    console.warn(`[cache-files] download failed (${path.basename(abs)}): ${e.message}`);
+    if (!res.headersSent) res.status(500).end(); else res.destroy(e);
+  });
+  rs.pipe(res);
 });
 
 // Route an async handler's rejection to Express's error handler instead of an

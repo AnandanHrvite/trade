@@ -73,6 +73,9 @@ function dailyFilePathFor(mode, dateStr) {
   const p = _dailyPrefix(mode);
   if (!p) throw new Error(`tradeLogger: unknown mode "${mode}"`);
   const ds = dateStr || istDateString();
+  // Date comes from URL params on the download routes — refuse anything but
+  // YYYY-MM-DD so "../../x" can't walk out of TRADES_DIR.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ds)) throw new Error(`tradeLogger: bad date "${String(ds).slice(0, 40)}"`);
   return path.join(TRADES_DIR, `${p}${ds}.jsonl`);
 }
 
@@ -227,7 +230,8 @@ function appendTradeLog(mode, trade) {
  * Returns [] if the file does not exist or cannot be read.
  */
 function readDailyTrades(mode, dateStr) {
-  const fp = dailyFilePathFor(mode, dateStr);
+  let fp;
+  try { fp = dailyFilePathFor(mode, dateStr); } catch (_) { return []; }
   let text;
   try { text = fs.readFileSync(fp, "utf-8"); }
   catch (_) { return []; }

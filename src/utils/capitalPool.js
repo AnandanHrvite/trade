@@ -183,16 +183,23 @@ function _filePnl(key) {
   const now = Date.now();
   const m = _pnlMemo.get(key);
   if (m && (now - m.ts) < _MEMO_TTL_MS) return m.val;
+  const fp = path.join(DATA_DIR, def.file);
+  // After the TTL, re-parse only if the file changed: the books are all-time and
+  // carry full trade journals, so a blind read+parse every 5 s (Real-Time page
+  // poll + every gate check) grew with history. Same bytes → same P&L.
+  let sig = null;
+  try { const st = fs.statSync(fp); sig = `${st.mtimeMs}:${st.size}`; } catch (_) {}
+  if (m && sig && m.sig === sig) { m.ts = now; return m.val; }
   let val = 0;
   try {
-    const raw = fs.readFileSync(path.join(DATA_DIR, def.file), "utf8");
+    const raw = fs.readFileSync(fp, "utf8");
     const book = JSON.parse(raw);
     const n = def.days
       ? Object.values(book.days || {}).reduce((t, d) => t + (Number(d && d.pnl) || 0), 0)
       : Number(book.totalPnl);
     if (Number.isFinite(n)) val = parseFloat(n.toFixed(2));
   } catch (_) { /* missing/corrupt file → treat as no realized P&L */ }
-  _pnlMemo.set(key, { ts: now, val });
+  _pnlMemo.set(key, { ts: now, val, sig });
   return val;
 }
 
