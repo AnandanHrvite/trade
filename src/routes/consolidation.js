@@ -437,6 +437,8 @@ function _escAttr(s) {
 
 router.get("/", (req, res) => {
   const { trades, retiredBooks: retired } = loadConsolidatedTrades();
+  let trendDays = {};
+  try { trendDays = require("../utils/trendRecorder").summarizeDays(); } catch (_) {}
   const opts = filterOptions(trades);
   // Modes the page has rows for, in page order: enabled strategies first, then
   // any retired copy book that holds trades.
@@ -999,6 +1001,7 @@ router.get("/", (req, res) => {
               <th class="sortable" data-key="key">Date</th>
               <th class="sortable num" data-key="count">Trades</th>
               <th class="sortable num" data-key="pnl">P&amp;L</th>
+              <th>NIFTY trend</th>
               <th></th>
             </tr></thead>
             <tbody></tbody>
@@ -1133,6 +1136,8 @@ ${aiExportJS()}
 ${modalJS()}
 ${CC.clientScript()}
 const TRADES = ${JSON.stringify(trades).replace(/</g, "\\u003c")};
+// Per-day NIFTY trend summary (utils/trendRecorder) — { 'YYYY-MM-DD': {...} }.
+const TREND_DAYS = ${JSON.stringify(trendDays).replace(/</g, "\\u003c")};
 // Modes TRADES holds, in page order: the strategies enabled in Settings, then
 // any retired copy book with trades. The analytics sections enumerate this list
 // rather than a fixed trio so a toggled-off strategy has no row, line or column,
@@ -1349,11 +1354,32 @@ function updateSortIndicators(tableId){
   });
 }
 
+// NIFTY trend of a day (TREND_DAYS) — biggest share of the day, then the close.
+const TREND_WORD = { BULLISH: 'Bullish ▲', BEARISH: 'Bearish ▼', SIDEWAYS: 'Sideways ◆', MIXED: 'Mixed ◆' };
+const TREND_COLOR = { BULLISH: '#10b981', BEARISH: '#ef4444', SIDEWAYS: '#ca8a04', MIXED: '#ca8a04' };
+function trendText(day){
+  const s = TREND_DAYS[day];
+  if (!s) return null;
+  const top = Object.keys(s.mix).sort((a, b) => s.mix[b] - s.mix[a])[0];
+  const mix = Object.keys(s.mix).sort((a, b) => s.mix[b] - s.mix[a]).map(k => (TREND_WORD[k] || k) + ' ' + s.mix[k] + '%').join(', ');
+  return { top, mix,
+    line: 'Close ' + (TREND_WORD[s.last.trend] || s.last.trend) + ' · ADX ' + s.last.adx + ' · ' + s.flips + ' flip' + (s.flips === 1 ? '' : 's'),
+    timeline: s.timeline.map(x => x.asOf + ' ' + (TREND_WORD[x.trend] || x.trend)).join(' → ') };
+}
+function trendCell(day){
+  const t = trendText(day);
+  if (!t) return '<span style="color:var(--muted-2,#6d85a8);">—</span>';
+  const s = TREND_DAYS[day];
+  return '<div title="' + esc(t.mix + '\\n' + t.timeline) + '"><span style="color:' + (TREND_COLOR[t.top] || 'inherit') + ';font-weight:700;">'
+    + esc(TREND_WORD[t.top] || t.top) + ' ' + s.mix[t.top] + '%</span>'
+    + '<div style="font-size:0.68rem;color:var(--muted-1,#8ba1c2);">' + esc(t.line) + '</div></div>';
+}
+
 function renderRollupTable(id, rows){
   const tb = document.querySelector('#' + id + ' tbody');
   updateSortIndicators(id);
   if (!rows.length){
-    tb.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--muted-1,#8ba1c2);padding:18px;">No data</td></tr>';
+    tb.innerHTML = '<tr><td colspan="' + (id === 'dailyTbl' ? 5 : 4) + '" style="text-align:center;color:var(--muted-1,#8ba1c2);padding:18px;">No data</td></tr>';
     _rendered[id] = [];
     updatePagerUI(id, 0, 0, 1, 1);
     return;
@@ -1368,6 +1394,7 @@ function renderRollupTable(id, rows){
       <td style="font-weight:600;">\${fmtDateTime(r.key)}</td>
       <td class="num">\${r.count}</td>
       <td class="num \${pnlCls(r.pnl)}" style="font-weight:700;">\${r.pnl >= 0 ? '+' : ''}\${fmtINR(r.pnl)}</td>
+      \${id === 'dailyTbl' ? '<td>' + trendCell(r.key) + '</td>' : ''}
       <td><button class="btn" onclick="copyBucket('\${id}', \${i})">📋</button></td>
     </tr>\`).join('');
   updatePagerUI(id, sorted.length, pg.slice.length, pg.page, pg.totalPages);
@@ -1712,7 +1739,9 @@ async function exportDay(){
 function copyBucket(tableId, idx){
   const list = _rendered[tableId] && _rendered[tableId][idx];
   if (!list) return;
-  const header = \`# \${list.key} (\${list.count} trades)\`;
+  const tr = tableId === 'dailyTbl' ? trendText(list.key) : null;
+  const header = \`# \${list.key} (\${list.count} trades)\`
+    + (tr ? \`\\n# NIFTY trend: \${tr.mix} · \${tr.line}\\n# Trend timeline: \${tr.timeline}\` : '');
   copyText(tradesToText(list.trades, header), event.target);
 }
 

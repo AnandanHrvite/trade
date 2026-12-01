@@ -1899,6 +1899,14 @@ server.listen(PORT, HOST, () => {
     console.warn(`   Expiry health    : not started — ${err.message}`);
   }
 
+  // NIFTY trend log — one line per 5-min candle to ~/trading-data/trend/,
+  // shown per day on /consolidation. Read-only observer.
+  try {
+    require("./utils/trendRecorder").start();
+  } catch (err) {
+    console.warn(`   Trend recorder   : not started — ${err.message}`);
+  }
+
   // Warn about DEAD legacy env keys. SWING_* and SCALP_* were renamed to
   // EMA_RSI_ST_* / BB_RSI_* (2026-07-05) and are no longer read by any code, so
   // an .env that still carries them silently ignores that tuning. Flag it once.
