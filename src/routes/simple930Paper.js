@@ -83,6 +83,7 @@ const capitalPool = require("../utils/capitalPool");
 const pairs        = require("../config/pairs");
 const pairRuntime  = require("../utils/pairRuntime");
 const tradeJournal = require("../utils/tradeJournal");
+const chartBackfill = require("../utils/chartBackfill");
 
 const NIFTY_INDEX_SYMBOL = "NSE:NIFTY50-INDEX";
 /** Fyers getQuotes accepts up to 50 symbols per call. */
@@ -1495,12 +1496,32 @@ router.get("/stop", (req, res) => { stopSession(); res.redirect(`${ROUTE}/status
 router.get("/exit", (req, res) => { if (state.position) simulateSell("Manual exit", { kind: "MANUAL" }); res.redirect(`${ROUTE}/status`); });
 
 // ── /status/chart-data — the two premium charts + the index context chart ────
-router.get("/status/chart-data", (req, res) => {
+router.get("/status/chart-data", async (req, res) => {
   try {
     const cfg = _cfg();
     const pos = state.position;
+    // After a restart the Session Trades are restored but the watched legs and
+    // the index series are not. When stopped with restored trades, backfill the
+    // TRADED leg's 1-min premium and the index for that day (display only —
+    // engine state is untouched). The untraded leg was never recorded: it stays
+    // "not watched".
+    const restored = {};
+    let restoredIndex = null;
+    const trades = state.sessionTrades || [];
+    if (!state.running && !(state.watch && (state.watch.CE || state.watch.PE)) && trades.length > 0) {
+      for (const side of ["CE", "PE"]) {
+        const t = trades.filter(x => x && x.side === side && x.symbol);
+        if (!t.length) continue;
+        const last = t[t.length - 1];
+        const bars = await chartBackfill.candlesForRestoredTrades(last.symbol, PREMIUM_BAR_MIN, t.filter(x => x.symbol === last.symbol), { warmupDays: 0 });
+        if (bars.length) restored[side] = { symbol: last.symbol, strike: last.strike, moneyness: null, selLtp: null, ltp: null, high: null, low: null, bars };
+      }
+      if (!(state.indexCandles || []).length) {
+        restoredIndex = await chartBackfill.candlesForRestoredTrades(SPOT(), PREMIUM_BAR_MIN, trades, { warmupDays: 0 });
+      }
+    }
     const legOf = (side) => {
-      const w = state.watch[side];
+      const w = (state.watch && state.watch[side]) || restored[side];
       if (!w) return null;
       const bars = w.bars.slice();
       if (w.forming && (!bars.length || w.forming.time > bars[bars.length - 1].time)) bars.push(w.forming);
@@ -1519,7 +1540,7 @@ router.get("/status/chart-data", (req, res) => {
       };
     };
 
-    const indexCandles = state.indexCandles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }));
+    const indexCandles = (restoredIndex || state.indexCandles).map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }));
     if (state.indexBar) indexCandles.push({ ...state.indexBar });
 
     // The EOD chart reporter (utils/eodChartReporter.js) reads a flat

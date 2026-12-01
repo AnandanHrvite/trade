@@ -83,6 +83,7 @@ const capitalPool = require("../utils/capitalPool");
 const pairs        = require("../config/pairs");
 const pairRuntime  = require("../utils/pairRuntime");
 const tradeJournal = require("../utils/tradeJournal");
+const chartBackfill = require("../utils/chartBackfill");
 
 const NIFTY_INDEX_SYMBOL = "NSE:NIFTY50-INDEX";
 
@@ -1365,10 +1366,17 @@ router.get("/stop", (req, res) => { stopSession(); res.redirect(`${ROUTE}/status
 router.get("/exit", (req, res) => { if (state.position) simulateSell("Manual exit"); res.redirect(`${ROUTE}/status`); });
 
 // ── /status/chart-data — spot candles + pivot levels + SuperTrend ────────────
-router.get("/status/chart-data", (req, res) => {
+router.get("/status/chart-data", async (req, res) => {
   try {
     const cfg = _cfg();
-    const candles = state.candles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }));
+    // After a restart the Session Trades are restored but the candle series is
+    // not. When stopped with restored trades, backfill that day's spot candles
+    // (display only — engine state is untouched; /start preloads its own).
+    let srcCandles = state.candles;
+    if (!state.running && srcCandles.length === 0 && (state.sessionTrades || []).length > 0) {
+      srcCandles = await chartBackfill.candlesForRestoredTrades(SPOT(), _resMin(), state.sessionTrades);
+    }
+    const candles = srcCandles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }));
     let formingShown = false;
     if (state.formingBar && (!candles.length || state.formingBar.time > candles[candles.length - 1].time)) {
       candles.push({ time: state.formingBar.time, open: state.formingBar.open, high: state.formingBar.high, low: state.formingBar.low, close: state.formingBar.close });
@@ -1377,11 +1385,11 @@ router.get("/status/chart-data", (req, res) => {
 
     // SuperTrend line, aligned 1:1 with the closed candles so the chart plots the
     // exact values the entry filter uses.
-    const stSeries = rsiPivotStrategy.computeSuperTrendSeries(state.candles, cfg);
+    const stSeries = rsiPivotStrategy.computeSuperTrendSeries(srcCandles, cfg);
     const superTrend = [];
-    for (let i = 0; i < state.candles.length; i++) {
+    for (let i = 0; i < srcCandles.length; i++) {
       const v = stSeries[i];
-      if (v && typeof v.value === "number") superTrend.push({ time: state.candles[i].time, value: v.value });
+      if (v && typeof v.value === "number") superTrend.push({ time: srcCandles[i].time, value: v.value });
     }
 
     // The RSI pane spans the WHOLE session, with the warm-up bars emitted as
@@ -1390,11 +1398,11 @@ router.get("/status/chart-data", (req, res) => {
     // whichever is shorter drags the other in — and the candles lose their
     // first bars. Whitespace keeps the coverage identical and simply starts the
     // line where RSI becomes computable.
-    const rsiOut = rsiPivotStrategy.computeRsi(state.candles, cfg.rsiPeriod);
+    const rsiOut = rsiPivotStrategy.computeRsi(srcCandles, cfg.rsiPeriod);
     const rsiLine = [];
     let rsiPoints = 0;
-    for (let j = 0; j < state.candles.length; j++) {
-      const c = state.candles[j];
+    for (let j = 0; j < srcCandles.length; j++) {
+      const c = srcCandles[j];
       const v = rsiOut.values[j - rsiOut.offset];
       if (typeof v === "number" && Number.isFinite(v)) {
         rsiLine.push({ time: c.time, value: parseFloat(v.toFixed(2)) });

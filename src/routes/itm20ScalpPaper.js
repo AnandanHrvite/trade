@@ -74,6 +74,7 @@ const optionChart = require("../utils/optionChart");
 const pairs        = require("../config/pairs");
 const pairRuntime  = require("../utils/pairRuntime");
 const tradeJournal = require("../utils/tradeJournal");
+const chartBackfill = require("../utils/chartBackfill");
 
 const NIFTY_INDEX_SYMBOL = "NSE:NIFTY50-INDEX";
 const MAX_CANDLES        = 700;                  // ~9 sessions of 5-min bars — only yesterday + today are read
@@ -1424,11 +1425,28 @@ router.get("/stop", (req, res) => { stopSession(); res.redirect(`${ROUTE}/status
 router.get("/exit", (req, res) => { if (state.position) simulateSell("Manual exit", "MANUAL"); res.redirect(`${ROUTE}/status`); });
 
 // ── /status/chart-data — yesterday + today only (small payload) ──────────────
-router.get("/status/chart-data", (req, res) => {
+router.get("/status/chart-data", async (req, res) => {
   try {
-    const s = state.lastSignal || {};
-    const S = state.series || { times: [], ema: [], vwap: [] };
-    const byTime = new Map(state.candles.map(c => [c.time, c]));
+    let s = state.lastSignal || {};
+    let S = state.series || { times: [], ema: [], vwap: [] };
+    let srcCandles = state.candles;
+    // After a restart the Session Trades are restored but the candle series is
+    // not. When stopped with restored trades, backfill that day's spot candles
+    // (display only — engine state is untouched; /start preloads its own).
+    if (!state.running && srcCandles.length === 0 && (state.sessionTrades || []).length > 0) {
+      srcCandles = await chartBackfill.candlesForRestoredTrades(SPOT(), RES_MIN, state.sessionTrades);
+      if (srcCandles.length) {
+        const cfg = _cfg();
+        s = strat.getSignal(srcCandles, { cfg, silent: true }) || {};
+        const B = strat.computeSeries(srcCandles, cfg);
+        S = {
+          times: B.bars.map(b => b.time),
+          ema:   B.ema.map(v => (v == null ? null : Math.round(v * 100) / 100)),
+          vwap:  B.vwap.map(v => (v == null ? null : Math.round(v * 100) / 100)),
+        };
+      }
+    }
+    const byTime = new Map(srcCandles.map(c => [c.time, c]));
     const candles = [], ema = [], vwap = [];
     let prevDay = null;
     for (let i = 0; i < S.times.length; i++) {

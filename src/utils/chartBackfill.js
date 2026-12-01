@@ -50,14 +50,18 @@ function _latestBarSec(trades) {
  * @param {string} symbol      spot symbol (NSE:NIFTY50-INDEX)
  * @param {string|number} res  candle resolution in minutes (5 / 15)
  * @param {Array} trades       restored session trades (need entryBarTime/exitBarTime)
+ * @param {object} [opts]
+ * @param {number} [opts.warmupDays=6]  calendar days fetched before the trades' day
+ *                                      (0 = that day only, e.g. 1-min option premium)
  */
-async function candlesForRestoredTrades(symbol, res, trades) {
+async function candlesForRestoredTrades(symbol, res, trades, opts = {}) {
   try {
     const maxSec = _latestBarSec(trades);
     if (!maxSec) return [];
     const day  = _istDate(maxSec);
-    const from = _istDate(maxSec - 6 * DAY_SEC);
-    const key  = `${symbol}|${res}|${day}`;
+    const warm = Number.isFinite(Number(opts.warmupDays)) ? Math.max(0, Number(opts.warmupDays)) : 6;
+    const from = _istDate(maxSec - warm * DAY_SEC);
+    const key  = `${symbol}|${res}|${day}|${warm}`;
     if (_cache.has(key)) return _cache.get(key);
     // Negative cache: the "stopped session, day not yet complete" state otherwise
     // makes the 4-second chart poll fire a fresh broker fetchCandles every 4s. Serve

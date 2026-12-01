@@ -83,6 +83,7 @@ const optionChart = require("../utils/optionChart");
 const pairs        = require("../config/pairs");
 const pairRuntime  = require("../utils/pairRuntime");
 const tradeJournal = require("../utils/tradeJournal");
+const chartBackfill = require("../utils/chartBackfill");
 
 const NIFTY_INDEX_SYMBOL = "NSE:NIFTY50-INDEX";
 
@@ -1457,19 +1458,28 @@ router.get("/stop", (req, res) => { stopSession(); res.redirect(`${ROUTE}/status
 router.get("/exit", (req, res) => { if (state.position) simulateSell("Manual exit"); res.redirect(`${ROUTE}/status`); });
 
 // ── /status/chart-data — Heikin Ashi candles + MA + raw candles ─────────────
-router.get("/status/chart-data", (req, res) => {
+router.get("/status/chart-data", async (req, res) => {
   try {
     const cfg = _cfg();
+    // After a restart the Session Trades are restored but the candle series is
+    // not. When stopped with restored trades, backfill that day's spot candles
+    // (display only — engine state is untouched; /start preloads its own).
+    let srcCandles = state.candles, srcHa = state.ha, srcMa = state.ma;
+    if (!state.running && srcCandles.length === 0 && (state.sessionTrades || []).length > 0) {
+      srcCandles = await chartBackfill.candlesForRestoredTrades(SPOT(), _resMin(), state.sessionTrades);
+      srcHa = srcCandles.length ? haStrategy.toHeikinAshi(srcCandles, { cfg }) : [];
+      srcMa = srcCandles.length ? haStrategy.computeMA(srcCandles, { cfg }) : [];
+    }
     // The chart draws the HEIKIN ASHI candles, because those are the candles
     // every rule reads. The raw series is sent alongside so the page can show
     // the traded prices — an HA low is not a traded price.
     const haCandles = [];
     const rawCandles = [];
     const maLine = [];
-    for (let i = 0; i < state.candles.length; i++) {
-      const raw = state.candles[i];
-      const h = state.ha[i];
-      const m = state.ma[i];
+    for (let i = 0; i < srcCandles.length; i++) {
+      const raw = srcCandles[i];
+      const h = srcHa[i];
+      const m = srcMa[i];
       if (raw) rawCandles.push({ time: raw.time, open: raw.open, high: raw.high, low: raw.low, close: raw.close });
       if (h)   haCandles.push({ time: h.time, open: h.open, high: h.high, low: h.low, close: h.close });
       if (typeof m === "number") maLine.push({ time: raw.time, value: m });

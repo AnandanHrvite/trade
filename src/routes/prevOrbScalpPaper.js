@@ -74,6 +74,7 @@ const { getCharges } = require("../utils/charges");
 const pairs        = require("../config/pairs");
 const pairRuntime  = require("../utils/pairRuntime");
 const tradeJournal = require("../utils/tradeJournal");
+const chartBackfill = require("../utils/chartBackfill");
 
 const NIFTY_INDEX_SYMBOL = "NSE:NIFTY50-INDEX";
 const MAX_CANDLES        = 900;                  // ~7 sessions of 3-min bars — only yesterday + today are read
@@ -1406,13 +1407,22 @@ router.get("/stop", (req, res) => { stopSession(); res.redirect(`${ROUTE}/status
 router.get("/exit", (req, res) => { if (state.position) simulateSell("Manual exit"); res.redirect(`${ROUTE}/status`); });
 
 // ── /status/chart-data — yesterday + today only (small payload) ──────────────
-router.get("/status/chart-data", (req, res) => {
+router.get("/status/chart-data", async (req, res) => {
   try {
     const cfg = _cfg();
-    const lv = state.levels || {};
+    let lv = state.levels || {};
+    let srcCandles = state.candles;
+    // After a restart the Session Trades are restored but the candle series is
+    // not. When stopped with restored trades, backfill that day's spot candles
+    // (display only — engine state is untouched; /start preloads its own).
+    if (!state.running && srcCandles.length === 0 && (state.sessionTrades || []).length > 0) {
+      srcCandles = await chartBackfill.candlesForRestoredTrades(SPOT(), _resMin(), state.sessionTrades);
+      // Levels for the backfilled day itself (its last bar), not the calendar day.
+      if (srcCandles.length) lv = strat.dayLevels(srcCandles, { cfg }) || {};
+    }
     const fromDay = lv.prevDay ? lv.prevDay.day : (lv.day != null ? lv.day : null);
     const candles = [];
-    for (const c of state.candles) {
+    for (const c of srcCandles) {
       if (fromDay != null && strat._istDayOf(c.time) < fromDay) continue;
       candles.push({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close });
     }
