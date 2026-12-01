@@ -217,6 +217,9 @@ async function getOrders() {
     if (response && response.s === "ok" && response.orderBook) {
       return response.orderBook;
     }
+    // A not-ok reply used to vanish into [] — fill confirmation then said only
+    // "UNCONFIRMED" with no clue whether the token expired or we were throttled.
+    console.warn(`Fyers getOrders not ok: ${JSON.stringify(response).slice(0, 200)}`);
     return [];
   } catch (err) {
     console.error("Fyers getOrders error:", fyersErrText(err));
@@ -233,6 +236,7 @@ async function getPositions() {
     if (response && response.s === "ok" && response.netPositions) {
       return { netPositions: response.netPositions };
     }
+    console.warn(`Fyers getPositions not ok: ${JSON.stringify(response).slice(0, 200)}`);
     return { netPositions: [] };
   } catch (err) {
     console.error("Fyers getPositions error:", fyersErrText(err));

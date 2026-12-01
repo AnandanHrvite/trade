@@ -139,17 +139,32 @@ function summarize(rows) {
   };
 }
 
+// Per-day summary cache keyed on the file's mtime+size: the Consolidation pages
+// call summarizeDays() on every load, and re-parsing every day file (~30 KB per
+// trading day, so ~7 MB after a year) each time grew with history. Only today's
+// file changes, so only it is re-read.
+const _sumCache = new Map(); // day -> { sig, summary }
+
 /** { 'YYYY-MM-DD': summary } for every day logged. */
 function summarizeDays() {
   const out = {};
   let names = [];
   try { names = fs.readdirSync(DIR); } catch (_) { return out; }
+  const seen = new Set();
   for (const n of names) {
     const m = /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(n);
     if (!m) continue;
-    const s = summarize(_readDay(m[1]));
-    if (s) out[m[1]] = s;
+    const day = m[1];
+    seen.add(day);
+    let sig = null;
+    try { const st = fs.statSync(fileFor(day)); sig = `${st.mtimeMs}:${st.size}`; } catch (_) {}
+    const c = _sumCache.get(day);
+    let s;
+    if (c && sig && c.sig === sig) s = c.summary;
+    else { s = summarize(_readDay(day)); if (sig) _sumCache.set(day, { sig, summary: s }); }
+    if (s) out[day] = s;
   }
+  for (const d of _sumCache.keys()) if (!seen.has(d)) _sumCache.delete(d); // pruned day files
   return out;
 }
 

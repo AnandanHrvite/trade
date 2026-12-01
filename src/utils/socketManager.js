@@ -681,6 +681,24 @@ class SocketManager {
   }
 
   /**
+   * Tick-path error log, at most once per minute per `key`. A callback that
+   * throws on every tick used to write a line per tick (several a second per
+   * symbol), which rolled the 5,000-line /logs buffer within minutes and
+   * evicted everything useful. The first error always logs; repeats in the
+   * next 60 s are counted and reported on the next line.
+   */
+  _logTickError(key, msg) {
+    if (!this._tickErrLog) this._tickErrLog = new Map();
+    const now = Date.now();
+    const st = this._tickErrLog.get(key);
+    if (st && now - st.at < 60000) { st.suppressed++; return; }
+    const extra = st && st.suppressed ? ` (+${st.suppressed} repeat(s) in the last minute)` : "";
+    this._tickErrLog.set(key, { at: now, suppressed: 0 });
+    if (this._tickErrLog.size > 500) this._tickErrLog.clear();
+    this._log(msg + extra);
+  }
+
+  /**
    * Decide what a single tick is and deliver it. Split out of the `message`
    * handler so the attribution rules — the part that can corrupt candles if it
    * is wrong — are directly testable without a live socket.
@@ -711,7 +729,7 @@ class SocketManager {
     // Option tick → dedicated handler, never the strategy fan-out.
     if (sym && this._extraSymbols.has(sym)) {
       if (this._onExtraTick) {
-        try { this._onExtraTick(sym, t); } catch (e) { this._log(`🚨 [SOCKET] Option fan-out error (${sym}): ${e.message}`); }
+        try { this._onExtraTick(sym, t); } catch (e) { this._logTickError(`opt:${sym}`, `🚨 [SOCKET] Option fan-out error (${sym}): ${e.message}`); }
       }
       return;
     }
@@ -776,12 +794,12 @@ class SocketManager {
 
     // Primary callback — only ever the PRIMARY index's.
     if (spotSym === this._symbol && this._onSpotTick) {
-      try { this._onSpotTick(t); } catch (e) { this._log(`🚨 [SOCKET] onSpotTick error: ${e.message}`); }
+      try { this._onSpotTick(t); } catch (e) { this._logTickError("spot", `🚨 [SOCKET] onSpotTick error: ${e.message}`); }
     }
     // Whoever added this index as a secondary one.
     const handler = this._spotHandlers.get(spotSym);
     if (handler) {
-      try { handler(t); } catch (e) { this._log(`🚨 [SOCKET] onSpotTick error (${spotSym}): ${e.message}`); }
+      try { handler(t); } catch (e) { this._logTickError(`spot:${spotSym}`, `🚨 [SOCKET] onSpotTick error (${spotSym}): ${e.message}`); }
     }
     // Fan-out to secondary callbacks BOUND TO THIS INDEX (bb_rsi, etc.).
     // A callback registered for another index must never see this tick. A
@@ -790,7 +808,7 @@ class SocketManager {
     for (const [id, cb] of this._callbacks) {
       const want = cb.symbol || DEFAULT_SPOT_SYMBOL;
       if (want && want !== spotSym) continue;
-      try { if (cb.onTick) cb.onTick(t); } catch (e) { this._log(`🚨 [SOCKET] Fan-out error (${id}): ${e.message}`); }
+      try { if (cb.onTick) cb.onTick(t); } catch (e) { this._logTickError(`cb:${id}`, `🚨 [SOCKET] Fan-out error (${id}): ${e.message}`); }
     }
   }
 

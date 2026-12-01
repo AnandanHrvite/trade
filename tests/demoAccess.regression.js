@@ -197,8 +197,8 @@ check("the login gate puts demo requests into the demo context", () => {
 });
 
 check("the demo password is checked after the owner password", () => {
-  const ownerAt = appSrc.indexOf("req.body.password === secret");
-  const demoAt  = appSrc.indexOf("req.body.password === demoMode.demoSecret()");
+  const ownerAt = appSrc.indexOf("_safeEq(req.body.password, secret)");
+  const demoAt  = appSrc.indexOf("_safeEq(req.body.password, demoMode.demoSecret())");
   assert.ok(ownerAt > 0 && demoAt > 0, "the login route checks only one password");
   assert.ok(ownerAt < demoAt,
     "the demo password is checked first — a mis-set demo secret could downgrade the owner's login");
@@ -208,7 +208,7 @@ check("a demo sign-in is written to the login log", () => {
   // The demo password is the one credential that leaves the building, so who
   // used it and from where has to be auditable — the log used to hold failed
   // tries only, and a successful demo session left no trace at all.
-  const demoAt = appSrc.indexOf("req.body.password === demoMode.demoSecret()");
+  const demoAt = appSrc.indexOf("_safeEq(req.body.password, demoMode.demoSecret())");
   const branch = appSrc.slice(demoAt, appSrc.indexOf("// ── Failed attempt", demoAt));
   assert.ok(/_recordLoginAttempt\(req, ip, "demo"/.test(branch),
     "the demo login branch no longer records the sign-in in the login log");

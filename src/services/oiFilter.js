@@ -97,7 +97,16 @@ async function recordOiSample(spot, { force = false } = {}) {
 
   const now = Date.now();
   if (!force && (now - _lastSampleTs) < SAMPLE_TTL) return; // already sampled this candle
+  // _lastSampleTs is only stamped after the fetch lands, so at a candle close
+  // every OI-gated strategy used to fire its own futures quote at once (and
+  // push same-instant duplicate samples). Join the fetch already in flight.
+  if (!force && _sampleInflight) return _sampleInflight;
+  _sampleInflight = _recordOiSampleNow(spot, now);
+  try { return await _sampleInflight; } finally { _sampleInflight = null; }
+}
 
+let _sampleInflight = null;
+async function _recordOiSampleNow(spot, now) {
   try {
     const response = await fyers.getQuotes([_futSymbol()]);
     if (response && response.s === "ok" && response.d && response.d.length > 0) {

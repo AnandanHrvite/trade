@@ -147,6 +147,9 @@ function create({ id, kind, modeTag, path, navKey, title, isFutures }) {
         ? `Stopped, but ${open} real position(s) could NOT be confirmed closed — check Fyers now.`
         : `${PAGE} stopped. The paper session keeps running — stop it from the Paper page.` });
     } catch (e) {
+      // Only the browser toast used to see this — log it, and on live tell Telegram.
+      console.error(`🚨 [LIVE][${MODE}] /stop failed: ${e.message}`);
+      if (isLive) { try { require("./notify").sendTelegram(`🚨 ${MODE} — Stop failed: ${e.message}\nCheck Fyers positions now.`); } catch (_) {} }
       return res.status(500).json({ success: false, error: e.message });
     }
   });
@@ -156,7 +159,11 @@ function create({ id, kind, modeTag, path, navKey, title, isFutures }) {
       try {
         const open = await liveHarness.squareOff(MODE, "Manual square-off");
         return res.json({ success: open === 0, message: open === 0 ? "No real position left open." : `${open} position(s) still open — check Fyers.` });
-      } catch (e) { return res.status(500).json({ success: false, error: e.message }); }
+      } catch (e) {
+        console.error(`🚨 [LIVE][${MODE}] /squareoff failed: ${e.message}`);
+        try { require("./notify").sendTelegram(`🚨 ${MODE} — Square-off failed: ${e.message}\nSquare off manually on Fyers NOW.`); } catch (_) {}
+        return res.status(500).json({ success: false, error: e.message });
+      }
     });
   }
 

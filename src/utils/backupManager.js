@@ -59,6 +59,8 @@ const TAR_EXCLUDES = [
   "trading-data/.fyers_token",
   "trading-data/.zerodha_token",
   "trading-data/.google_drive.json",   // Drive client secret + refresh token — never ship it inside a backup
+  "trading-data/brokers.json",         // broker API secrets — same rule; re-add brokers on the Brokers page after a restore
+  "trading-data/login_attempts.json",  // login forensics (IPs, old typed passwords) — not trading state
   "trading-data/server_logs",          // console-log archive: diagnostics, self-pruning, would bloat the Drive push
 ];
 

@@ -401,26 +401,33 @@ function startOptionPolling(symbol) {
     if (!_optionPollTimer) return;
     const delay = _rateLimitBackoff > 0 ? 2000 : 500;
     _optionPollTimer = setTimeout(async () => {
-      if (gen !== _optionPollGen) return; // stale chain — a newer one owns the timer
-      if (!state.position || !state.optionSymbol) { stopOptionPolling(); return; }
-      // Stale loop for a previous contract — a newer startOptionPolling owns the
-      // timer and feed lease now, so just die without touching either.
-      if (state.optionSymbol !== symbol) return;
-      optionFeed.track(OPTION_FEED_OWNER, symbol, _onStreamed);
-      const streamed = optionFeed.getFresh(symbol);
-      // A fill-at-quote pair also needs a fresh bid/ask for its exit, which the
-      // stream does not carry — so it keeps one REST quote at most ~5 s old.
-      const _q = state.optionQuote;
-      const _needQuote = !rt.home && rt.fillAtQuote() && !(_q && _q.symbol === symbol && Date.now() - _q.at <= 5000);
-      if (streamed && !_needQuote) _applyOptionLtp(symbol, streamed.ltp, streamed.at);
-      else {
-        const _ltp = await fetchOptionLtp(symbol);
-        if (gen !== _optionPollGen) return; // position changed while in flight
-        if (!_ltp && streamed) _applyOptionLtp(symbol, streamed.ltp, streamed.at);
-        else _applyOptionLtp(symbol, _ltp, Date.now());
+      // A throw here used to end the loop silently — the premium the exits
+      // read would freeze. Log it and keep polling the same contract.
+      try {
+        if (gen !== _optionPollGen) return; // stale chain — a newer one owns the timer
+        if (!state.position || !state.optionSymbol) { stopOptionPolling(); return; }
+        // Stale loop for a previous contract — a newer startOptionPolling owns the
+        // timer and feed lease now, so just die without touching either.
+        if (state.optionSymbol !== symbol) return;
+        optionFeed.track(OPTION_FEED_OWNER, symbol, _onStreamed);
+        const streamed = optionFeed.getFresh(symbol);
+        // A fill-at-quote pair also needs a fresh bid/ask for its exit, which the
+        // stream does not carry — so it keeps one REST quote at most ~5 s old.
+        const _q = state.optionQuote;
+        const _needQuote = !rt.home && rt.fillAtQuote() && !(_q && _q.symbol === symbol && Date.now() - _q.at <= 5000);
+        if (streamed && !_needQuote) _applyOptionLtp(symbol, streamed.ltp, streamed.at);
+        else {
+          const _ltp = await fetchOptionLtp(symbol);
+          if (gen !== _optionPollGen) return; // position changed while in flight
+          if (!_ltp && streamed) _applyOptionLtp(symbol, streamed.ltp, streamed.at);
+          else _applyOptionLtp(symbol, _ltp, Date.now());
+        }
+        if (gen !== _optionPollGen || state.optionSymbol !== symbol) return; // contract changed while in flight
+        scheduleNext();
+      } catch (err) {
+        require("../utils/throttledLog").throttledError(`${__filename}:optpoll`, `⚠️ [PAPER] Option poll error: ${err.message} — polling continues`);
+        if (gen === _optionPollGen && state.optionSymbol === symbol) scheduleNext();
       }
-      if (gen !== _optionPollGen || state.optionSymbol !== symbol) return; // contract changed while in flight
-      scheduleNext();
     }, delay);
   }
   // The first price still comes over REST: the subscription has only just been
@@ -430,6 +437,9 @@ function startOptionPolling(symbol) {
     _applyOptionLtp(symbol, ltp, Date.now());
     if (state.optionSymbol !== symbol) return; // contract changed while in flight
     scheduleNext();
+  }).catch(err => {
+    log(`⚠️ [PAPER] Initial option poll error: ${err.message}`);
+    if (gen === _optionPollGen && state.optionSymbol === symbol) scheduleNext();
   });
   _optionPollTimer = true;
 }

@@ -727,13 +727,18 @@ function startOptionPolling(symbol) {
   function scheduleNext() {
     if (!_optionPollTimer || gen !== _optionPollGen) return; // polling was stopped / restarted
     _optionPollTimer = setTimeout(async () => {
-      await _optionPollTick(symbol, gen);
+      // A rejection here would kill the chain silently: scheduleNext() never
+      // runs and the premium the exits read freezes (same guard as siblings).
+      try { await _optionPollTick(symbol, gen); }
+      catch (err) { require("../utils/throttledLog").throttledError(`${__filename}:optpoll`, `⚠️ [PAPER] Option poll error: ${err.message} — polling continues`); }
       scheduleNext(); // reschedule only after this call finishes
     }, 1000);
   }
 
   // Kick off with an immediate tick, then start the loop
-  _optionPollTick(symbol, gen).then(scheduleNext);
+  _optionPollTick(symbol, gen)
+    .catch(err => log(`⚠️ [PAPER] Initial option poll error: ${err.message}`))
+    .then(scheduleNext);
 
   // Mark polling as active (non-null timer signals "running" to stopOptionPolling)
   _optionPollTimer = true; // placeholder until first setTimeout fires

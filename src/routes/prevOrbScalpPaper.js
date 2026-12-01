@@ -469,6 +469,15 @@ function _updateFormingBar(price) {
 }
 
 // ── Spot history — the ONLY source of the closed bars decisions read ───────
+// Before the bell an empty answer is correct; asking again every 30 s spent
+// ~2 Fyers history calls a minute per strategy for nothing. Wait until the
+// session opens instead (never sooner than 30 s, so a clock edge can't spin).
+function _preOpenNextTryMs(sessionStartMin) {
+  const now = Date.now();
+  const istMidnightUtcMs = now - ((now + 19800000) % 86400000);
+  return Math.max(now + 30_000, istMidnightUtcMs + sessionStartMin * 60000);
+}
+
 async function _maybeRefreshHistory() {
   if (!state.running || state._histInFlight) return;
   const resMin = _resMin();
@@ -487,7 +496,7 @@ async function _maybeRefreshHistory() {
       _mergeBars(bars);
     } else if (getISTMinutes() < _cfg().sessionStartMin) {
       // Before the bell an empty answer is correct, not a failure.
-      state._histNextTryMs = Date.now() + 30_000;
+      state._histNextTryMs = _preOpenNextTryMs(_cfg().sessionStartMin);
     } else {
       _noteHistoryFailure(null);
     }
@@ -1151,7 +1160,7 @@ function onTick(tick) {
   state.lastTickPrice = price;
   _updateFormingBar(price);
   if (state.position) {
-    try { _checkExits(price); } catch (e) { console.error(`🚨 ${TAG} tick exit-check error: ${e.message}`); }
+    try { _checkExits(price); } catch (e) { require("../utils/throttledLog").throttledError(`${TAG}:exit-check`, `🚨 ${TAG} tick exit-check error: ${e.message}`); }
   }
 }
 

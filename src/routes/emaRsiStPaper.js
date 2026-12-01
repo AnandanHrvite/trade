@@ -1658,9 +1658,23 @@ function onTick(tick) {
     // ── Single getSignal call using push/pop (no array copy, no second computation) ──
     // Push the live bar temporarily so strategy sees it, then immediately pop.
     // This avoids the expensive [...candles, bar] spread AND the duplicate getSignal call.
-    ptState.candles.push(bar);
-    let { signal, reason, signalStrength, stopLoss: _seedStop, ...indicators } = strategy.getSignal(ptState.candles, { silent: true }); // stop seed unused
-    ptState.candles.pop();
+    // With the confirmation candle ON the forming-bar signal is discarded on
+    // every tick (replaced by the armed signal, or NONE) and only its indicators
+    // are a fallback on the one tick that confirms — so it is computed only
+    // then. getSignal is pure, so that tick sees exactly what it saw before.
+    const _formingSignal = () => {
+      ptState.candles.push(bar);
+      try { return strategy.getSignal(ptState.candles, { silent: true }); }
+      finally { ptState.candles.pop(); }
+    };
+    // stop seed unused — the profit lock is the only exit
+    const _indicatorsOf = ({ signal: _s, reason: _r, signalStrength: _ss, stopLoss: _seedStop, ...ind }) => ind;
+    let signal = "NONE", reason, signalStrength, indicators = {};
+    if (!confirmCandle.enabled(PREFIX)) {
+      const _r = _formingSignal();
+      ({ signal, reason, signalStrength } = _r);
+      indicators = _indicatorsOf(_r);
+    }
     // ── Confirmation candle (cross & close): when ON, ignore the live forming-bar
     //    signal and instead enter only when this (the candle AFTER a signal candle)
     //    crosses the armed signal candle's close. Carries the signal candle's
@@ -1692,7 +1706,7 @@ function onTick(tick) {
             && confirmCandle.crossed(_a.side, ltp, _a.triggerLevel)) {
         signal     = _a.side === "CE" ? "BUY_CE" : "BUY_PE";
         reason     = `${_a.reason} | CONFIRM ${_a.side} x-over @${_a.triggerLevel}`;
-        indicators = _a.indicators || indicators;
+        indicators = _a.indicators || _indicatorsOf(_formingSignal());
         ptState._armedSignal = null; // consume — prevents double-fire while symbol lookup runs
       } else {
         signal = "NONE";

@@ -490,6 +490,15 @@ function _updateFormingBar(price) {
 }
 
 // ── Spot history — the ONLY source of the closed bars decisions read ───────
+// Before the bell an empty answer is correct; asking again every 30 s spent
+// ~2 Fyers history calls a minute per strategy for nothing. Wait until the
+// session opens instead (never sooner than 30 s, so a clock edge can't spin).
+function _preOpenNextTryMs(sessionStartMin) {
+  const now = Date.now();
+  const istMidnightUtcMs = now - ((now + 19800000) % 86400000);
+  return Math.max(now + 30_000, istMidnightUtcMs + sessionStartMin * 60000);
+}
+
 /**
  * Fetch today's closed spot bars once per bar, a short lag after the bar
  * closes. Everything the engine reads comes from here, which is precisely why
@@ -516,7 +525,7 @@ async function _maybeRefreshHistory() {
       // the correct answer — not a failure. Counting it as one used to spend the
       // whole pre-open hour climbing the backoff ladder, so the first real bars
       // of the day landed on a 60s retry and arrived in a batch. Just wait.
-      state._histNextTryMs = Date.now() + 30_000;
+      state._histNextTryMs = _preOpenNextTryMs(_cfg().sessionStartMin);
     } else {
       // A genuinely empty window during market hours. Real failures — an expired
       // token included — arrive as a throw and are handled in the catch below,
@@ -1217,7 +1226,7 @@ function onTick(tick) {
 
   // _checkExits is idempotent and returns immediately when flat.
   try { if (state.position) _checkExits(price); }
-  catch (e) { console.error(`🚨 ${TAG} tick exit-check error: ${e.message}`); }
+  catch (e) { require("../utils/throttledLog").throttledError(`${TAG}:exit-check`, `🚨 ${TAG} tick exit-check error: ${e.message}`); }
 }
 
 // ── Preload spot history ──────────────────────────────────────────────────

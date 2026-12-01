@@ -121,7 +121,7 @@ function onExtraTick(symbol, tick) {
   for (const lease of leases.values()) {
     if (lease.symbol !== symbol || !lease.onLtp) continue;
     try { lease.onLtp(ltp, now); }
-    catch (e) { console.error(`🚨 [OPTION-FEED] ${symbol} listener error: ${e.message}`); }
+    catch (e) { require("./throttledLog").throttledError(`optfeed:${symbol}`, `🚨 [OPTION-FEED] ${symbol} listener error: ${e.message}`); }
   }
 }
 

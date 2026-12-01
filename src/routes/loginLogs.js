@@ -27,7 +27,10 @@ router.get("/data", (req, res) => {
   const page  = Math.max(1, parseInt(req.query.page || "1", 10));
   const limit = Math.min(parseInt(req.query.limit || "10", 10), 100);
   const start = (page - 1) * limit;
-  const slice = rows.slice(start, start + limit);
+  // Older entries still hold the typed password on disk — never send it out.
+  const slice = rows.slice(start, start + limit).map(l =>
+    (l && l.result !== "demo" && typeof l.password === "string" && !/^\(\d+ chars\)$/.test(l.password))
+      ? { ...l, password: `(${l.password.length} chars)` } : l);
   const totalPages = Math.max(1, Math.ceil(rows.length / limit));
   res.json({ total: rows.length, counts, type, page, totalPages, limit, logs: slice });
 });

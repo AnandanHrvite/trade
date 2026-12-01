@@ -26,6 +26,7 @@ const { fetchCandles } = require("../services/backtestEngine");
 const DAY_SEC = 86400;
 const _cache = new Map(); // `${symbol}|${res}|${day}` -> candles[]  (positive: complete day)
 const _negCache = new Map(); // key -> expiryMs  (negative: recently failed / incomplete)
+const CACHE_MAX_ENTRIES = 40; // ~2 MB at most — today's charts plus recent history views
 const NEG_TTL_MS = 60000; // don't re-hit the broker for a failing key more than ~1×/min
 
 // IST date string (YYYY-MM-DD) for a unix-seconds timestamp.
@@ -96,6 +97,12 @@ async function candlesForRestoredTrades(symbol, res, trades, opts = {}) {
     }
 
     _cache.set(key, out); // only memoise a real, complete result
+    // Bounded: ~50 KB per strategy-day and nothing ever evicted it, so a long
+    // uptime kept every day ever charted. Drop the oldest entries past the cap
+    // (Map keeps insertion order), and expired negative entries with them.
+    while (_cache.size > CACHE_MAX_ENTRIES) _cache.delete(_cache.keys().next().value);
+    const _now = Date.now();
+    for (const [k, exp] of _negCache) if (exp <= _now) _negCache.delete(k);
     _negCache.delete(key);
     return out;
   } catch (_) {

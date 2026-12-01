@@ -129,6 +129,14 @@ function _clientIp(req) {
   return req.socket?.remoteAddress || "unknown";
 }
 function _sha256(s) { return crypto.createHash("sha256").update(String(s)).digest("hex"); }
+// Constant-time string compare for secrets/tokens. Hashing both sides first
+// gives equal-length buffers, so neither content nor length leaks via timing.
+function _safeEq(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const ha = crypto.createHash("sha256").update(a).digest();
+  const hb = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
 
 /**
  * Record one login attempt in the login log.
@@ -136,7 +144,7 @@ function _sha256(s) { return crypto.createHash("sha256").update(String(s)).diges
  * `result` is "failed" for a wrong password and "demo" for a successful
  * read-only demo sign-in — the demo password is shared with stakeholders, so
  * who used it and from where is worth the same forensics as a wrong guess.
- * `passwordShown` is what the log displays: the typed string for a failed try,
+ * `passwordShown` is what the log displays: the typed length for a failed try,
  * a placeholder for demo (never write our own secret to disk).
  *
  * Geolocation: browser GPS when the login form sent it, else a best-effort IP
@@ -584,7 +592,7 @@ app.post("/login", (req, res) => {
   } else {
     _loginAttempts[ip] = { count: 0, firstAttempt: now };
   }
-  if (req.body.password === secret) {
+  if (_safeEq(req.body.password, secret)) {
     // Successful login — clear rate limit counter for this IP
     delete _loginAttempts[ip];
     const token = crypto.createHash("sha256").update(secret).digest("hex");
@@ -598,7 +606,7 @@ app.post("/login", (req, res) => {
   // ── Demo password — same form, read-only session ───────────────────────────
   // Checked AFTER the owner password so a mis-set DEMO_LOGIN_SECRET can never
   // downgrade the owner's own login (isEnabled() also refuses equal secrets).
-  if (demoMode.isEnabled() && req.body.password === demoMode.demoSecret()) {
+  if (demoMode.isEnabled() && _safeEq(req.body.password, demoMode.demoSecret())) {
     delete _loginAttempts[ip];
     res.setHeader("Set-Cookie", `${LOGIN_COOKIE}=${demoMode.token()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${loginMaxAge()}`);
     console.log(`👁 [LOGIN] Demo (read-only) session opened from ${ip}`);
@@ -612,7 +620,9 @@ app.post("/login", (req, res) => {
   else _loginAttempts[ip] = { count: 1, firstAttempt: now };
 
   // ── Log failed attempt ────────────────────────────────────────────────────
-  _recordLoginAttempt(req, ip, "failed", req.body.password || "");
+  // Never store the typed string: a failed try is often the real password with
+  // a typo, and the log is readable with just the login cookie. Length only.
+  _recordLoginAttempt(req, ip, "failed", `(${String(req.body.password || "").length} chars)`);
 
   res.setHeader("Content-Type", "text/html");
   res.send(loginPageHTML("Wrong password. Please try again."));
@@ -718,7 +728,7 @@ app.post("/login/restore", (req, res) => {
   if (!secret) return res.json({ success: true });
   const t = String((req.body && req.body.token) || "");
   const ownerToken = crypto.createHash("sha256").update(secret).digest("hex");
-  const ok = t === ownerToken || (demoMode.isEnabled() && t === demoMode.token());
+  const ok = _safeEq(t, ownerToken) || (demoMode.isEnabled() && _safeEq(t, demoMode.token()));
   if (!ok) return res.status(401).json({ success: false });
   res.setHeader("Set-Cookie", `${LOGIN_COOKIE}=${t}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${loginMaxAge()}`);
   return res.json({ success: true });
@@ -743,7 +753,7 @@ app.use((req, res, next) => {
     return acc;
   }, {});
   const expectedToken = crypto.createHash("sha256").update(secret).digest("hex");
-  if (cookies[LOGIN_COOKIE] === expectedToken) {
+  if (_safeEq(cookies[LOGIN_COOKIE], expectedToken)) {
     // Sliding expiry — refresh cookie on every request to reset the idle timer
     res.setHeader("Set-Cookie", `${LOGIN_COOKIE}=${expectedToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${loginMaxAge()}`);
     return next();
@@ -751,7 +761,7 @@ app.use((req, res, next) => {
   // Demo (read-only) session — same cookie, a different token. The request runs
   // inside demoMode's async context so the sidebar and page helpers, which never
   // see `req`, can render the read-only variant.
-  if (demoMode.isEnabled() && cookies[LOGIN_COOKIE] === demoMode.token()) {
+  if (demoMode.isEnabled() && _safeEq(cookies[LOGIN_COOKIE], demoMode.token())) {
     res.setHeader("Set-Cookie", `${LOGIN_COOKIE}=${demoMode.token()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${loginMaxAge()}`);
     return demoMode.runAsDemo(true, () => next());
   }
@@ -1208,7 +1218,7 @@ app.use((req, res, next) => {
     || OPEN_PAPER_CTRL_RE.test(req.path);
   if (isOpen) return next();
   const token = req.headers["x-api-secret"] || req.query.secret;
-  if (token !== secret) return res.status(403).json({ success: false, error: "Forbidden — missing or wrong secret." });
+  if (!_safeEq(token, secret)) return res.status(403).json({ success: false, error: "Forbidden — missing or wrong secret." });
   next();
 });
 

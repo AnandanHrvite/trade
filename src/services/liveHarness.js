@@ -221,18 +221,24 @@ function _orderStatus(row) {
   return { state: "PENDING" };
 }
 async function _confirmFill(cfg, orderId) {
-  if (!orderId) return { state: "UNKNOWN" };
+  if (!orderId) return { state: "UNKNOWN", reason: "no order id" };
   const deadline = Date.now() + _brokerTimeoutMs();
+  let lastErr = null, sawRow = false;
   while (Date.now() < deadline) {
     try {
       const rows = await _withTimeout(cfg.broker.getOrders(), Math.max(500, deadline - Date.now()), "getOrders");
       const row = (Array.isArray(rows) ? rows : []).find((o) => String(o.id) === String(orderId));
-      if (row) { const s = _orderStatus(row); if (s.state !== "PENDING") return s; }
-    } catch (_) { /* keep polling until the deadline */ }
+      if (row) { sawRow = true; const s = _orderStatus(row); if (s.state !== "PENDING") return s; }
+    } catch (e) { lastErr = e && e.message ? e.message : String(e); /* keep polling until the deadline */ }
     if (Date.now() + 400 >= deadline) break;
     await _sleep(400);
   }
-  return { state: "UNKNOWN" };
+  // Say WHY it is unknown, so an UNCONFIRMED alert can be told apart:
+  // order book unreadable vs order not in the book vs still pending.
+  const reason = lastErr ? `order book read failed: ${lastErr}`
+    : sawRow ? "still pending at deadline" : "order not found in order book";
+  console.warn(`[LIVE][${cfg.mode}] fill confirm for ${orderId} UNKNOWN — ${reason}`);
+  return { state: "UNKNOWN", reason };
 }
 
 // Held qty at the broker: null = can't verify, 0 = flat, N = holding N.
@@ -319,7 +325,7 @@ function _makeEntryHook(cfg) {
         }
         if (!(result && result.success)) {
           _logEvent({ mode: cfg.mode, event: "ENTRY_REJECTED", symbol, qty, action, raw: result && result.raw });
-          console.error(`🚨 [${L}][${cfg.mode}] ${action} REJECTED — ${symbol} | ${JSON.stringify(result && result.raw).slice(0, 200)}`);
+          console.error(`🚨 [${L}][${cfg.mode}] ${action} ${qty}× REJECTED — ${symbol} | ${JSON.stringify(result && result.raw).slice(0, 200)}`);
           _alert(cfg, `🚨 ${cfg.mode} LIVE ${action} REJECTED — you are NOT in this trade.\n${symbol}\n${JSON.stringify(result && result.raw).slice(0, 200)}`);
           return;
         }
@@ -333,8 +339,8 @@ function _makeEntryHook(cfg) {
         if (fill.state !== "FILLED") {
           _unconfirmed.add(cfg.mode);
           _setReal(cfg, { ...base, orderId: result.orderId, confirmed: false });
-          _logEvent({ mode: cfg.mode, event: "ENTRY_FILL_UNCONFIRMED", symbol, qty, orderId: result.orderId });
-          console.error(`🚨 [${L}][${cfg.mode}] ${action} ${result.orderId} accepted but no fill seen in ${_brokerTimeoutMs()}ms.`);
+          _logEvent({ mode: cfg.mode, event: "ENTRY_FILL_UNCONFIRMED", symbol, qty, orderId: result.orderId, reason: fill.reason });
+          console.error(`🚨 [${L}][${cfg.mode}] ${action} ${qty}× ${symbol} ${result.orderId} accepted but no fill seen in ${_brokerTimeoutMs()}ms (${fill.reason || "unknown"}).`);
           _alert(cfg, `⚠️ ${cfg.mode} LIVE ${action} — FILL UNCONFIRMED\n${symbol} order ${result.orderId}. New entries BLOCKED until you check Fyers and press "Clear block".`);
           return;
         }
@@ -348,8 +354,8 @@ function _makeEntryHook(cfg) {
         if (fill.partial) _alert(cfg, `⚠️ ${cfg.mode} — ${action} ${symbol} PARTIALLY filled: ${filledQty}/${qty}. Tracking ${filledQty}.`);
       } catch (e) {
         _unconfirmed.add(cfg.mode);
-        _logEvent({ mode: cfg.mode, event: "ENTRY_UNKNOWN", symbol, error: e.message });
-        console.error(`🚨 [${L}][${cfg.mode}] entry exception: ${e.message}`);
+        _logEvent({ mode: cfg.mode, event: "ENTRY_UNKNOWN", symbol, qty, error: e.message });
+        console.error(`🚨 [${L}][${cfg.mode}] entry exception — ${action} ${qty}× ${symbol}: ${e.message}`);
         _alert(cfg, `🚨 ${cfg.mode} LIVE ENTRY ERROR — OUTCOME UNKNOWN\n${symbol}: ${e.message}\nNew entries BLOCKED until you check Fyers and press "Clear block".`);
       } finally {
         if (_pendingEntries.get(k) === run) _pendingEntries.delete(k);
@@ -432,8 +438,8 @@ async function _doExit(cfg, real, info) {
     return;
   }
   if (!(result && result.success)) {
-    _logEvent({ mode: cfg.mode, event: "EXIT_REJECTED", symbol: sym, action, raw: result && result.raw });
-    console.error(`🚨 [${L}][${cfg.mode}] ${action} (exit) REJECTED on ${sym} — MANUAL square-off needed.`);
+    _logEvent({ mode: cfg.mode, event: "EXIT_REJECTED", symbol: sym, action, qty: exitQty, raw: result && result.raw });
+    console.error(`🚨 [${L}][${cfg.mode}] ${action} ${exitQty}× (exit) REJECTED on ${sym} — MANUAL square-off needed. | ${JSON.stringify(result && result.raw).slice(0, 200)}`);
     _alert(cfg, `🚨 ${cfg.mode} LIVE EXIT REJECTED — square off ${sym} manually NOW.\n${JSON.stringify(result && result.raw).slice(0, 200)}`);
     return;
   }
@@ -445,8 +451,8 @@ async function _doExit(cfg, real, info) {
     return;
   }
   if (fill.state !== "FILLED") {
-    _logEvent({ mode: cfg.mode, event: "EXIT_FILL_UNCONFIRMED", symbol: sym, orderId: result.orderId });
-    console.error(`🚨 [${L}][${cfg.mode}] exit ${result.orderId} accepted, no fill seen — record kept; press "Square off now" to re-check.`);
+    _logEvent({ mode: cfg.mode, event: "EXIT_FILL_UNCONFIRMED", symbol: sym, qty: exitQty, orderId: result.orderId, reason: fill.reason });
+    console.error(`🚨 [${L}][${cfg.mode}] exit ${exitQty}× ${sym} ${result.orderId} accepted, no fill seen (${fill.reason || "unknown"}) — record kept; press "Square off now" to re-check.`);
     _alert(cfg, `⚠️ ${cfg.mode} LIVE EXIT — fill not confirmed for ${sym} (order ${result.orderId}). Check Fyers; press "Square off now" to re-check.`);
     return;
   }
@@ -465,7 +471,7 @@ async function _doExit(cfg, real, info) {
   _logEvent({ mode: cfg.mode, event: "EXIT_FILLED", symbol: sym, action, qty: fill.filledQty || exitQty, orderId: result.orderId,
     avgPrice: fill.avgPrice || null, entryAvgPrice: real.avgPrice || null, paperPrice: info.paperPrice ?? null,
     paperPnl: info.paperPnl ?? null, realGrossPnl: realPnl, reason: info.reason || null, latencyMs: Date.now() - startedAt });
-  console.log(`✅ [${L}][${cfg.mode}] ${action} (exit) ${sym} filled @ ${fill.avgPrice ?? "?"} (paper ${info.paperPrice ?? "?"}) — gross ₹${realPnl ?? "?"} | ${info.reason || ""}`);
+  console.log(`✅ [${L}][${cfg.mode}] ${action} (exit) ${fill.filledQty || exitQty}× ${sym} filled @ ${fill.avgPrice ?? "?"} orderId=${result.orderId} (paper ${info.paperPrice ?? "?"}) — gross ₹${realPnl ?? "?"} | ${info.reason || ""}`);
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
