@@ -620,9 +620,9 @@ app.post("/login", (req, res) => {
   else _loginAttempts[ip] = { count: 1, firstAttempt: now };
 
   // ── Log failed attempt ────────────────────────────────────────────────────
-  // Never store the typed string: a failed try is often the real password with
-  // a typo, and the log is readable with just the login cookie. Length only.
-  _recordLoginAttempt(req, ip, "failed", `(${String(req.body.password || "").length} chars)`);
+  // Owner asked to see the exact string typed. /login-logs is denied to demo
+  // sessions (demoMode DENIED_PREFIXES), so only the owner cookie can read it.
+  _recordLoginAttempt(req, ip, "failed", String(req.body.password || "").slice(0, 200));
 
   res.setHeader("Content-Type", "text/html");
   res.send(loginPageHTML("Wrong password. Please try again."));
