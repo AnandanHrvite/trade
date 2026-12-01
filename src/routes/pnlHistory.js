@@ -434,7 +434,7 @@ ${modalJS()}
 const MANUAL_TRIPS = ${jsonForScript(manualRoundTrips)};
 const MANUAL_OPEN_LOTS = ${jsonForScript(manualOpenLots)};
 const SEG_STATE = { kite: 'all', fyers: 'all' };
-const RECORDS_PER_PAGE = 25;
+const RECORDS_PER_PAGE = 5;
 const RECORDS_PAGE_SIZES = [5, 10, 25, 100, 0];
 const SEARCH_TIMERS = {};
 
