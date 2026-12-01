@@ -299,6 +299,11 @@ router.get("/", (req, res) => {
     .mc-label{font-size:0.52rem;text-transform:uppercase;letter-spacing:1px;color:var(--muted-2,#6d85a8);margin-bottom:4px;font-family:'IBM Plex Mono',monospace;}
     .mc-val{font-size:1rem;font-weight:700;font-family:'IBM Plex Mono',monospace;color:#e0eaf8;}
 
+    .mistakes summary{cursor:pointer;margin:14px 0 8px;min-height:44px;display:flex;align-items:center;gap:6px;list-style:none;}
+    .mistakes summary::-webkit-details-marker{display:none;}
+    .mistakes summary::before{content:'▸';color:var(--muted-1,#8ba1c2);}
+    .mistakes[open] summary::before{content:'▾';}
+    .mistakes summary h3{margin:0;}
     .mistake-card{background:#04090f;border:0.5px solid #0e1e36;border-left:3px solid #ef4444;border-radius:8px;padding:12px 14px;margin-bottom:8px;}
     .mistake-card.warn{border-left-color:#f59e0b;}
     .mistake-title{font-size:0.78rem;font-weight:700;color:#e0eaf8;margin-bottom:3px;}
@@ -434,6 +439,7 @@ ${modalJS()}
 const MANUAL_TRIPS = ${jsonForScript(manualRoundTrips)};
 const MANUAL_OPEN_LOTS = ${jsonForScript(manualOpenLots)};
 const SEG_STATE = { kite: 'all', fyers: 'all' };
+const MISTAKES_OPEN = { kite: false, fyers: false };
 const RECORDS_PER_PAGE = 5;
 const RECORDS_PAGE_SIZES = [5, 10, 25, 100, 0];
 const SEARCH_TIMERS = {};
@@ -674,12 +680,15 @@ function renderBroker(broker){
     + metricCard('Remaining (Profit − Loss)', fmtR(m.net), colR(m.net))
     + '</div>';
 
-  html += '<h3 style="margin:14px 0 8px;">Mistakes Found</h3>';
+  // Closed by default; a filter change rebuilds it, so it remembers open/closed.
+  html += '<details class="mistakes"' + (MISTAKES_OPEN[broker] ? ' open' : '') + ' ontoggle="MISTAKES_OPEN[\\'' + broker + '\\'] = this.open">'
+    + '<summary><h3>Mistakes Found (' + mistakes.length + ')</h3></summary>';
   if (mistakes.length === 0) {
     html += '<div class="empty">No obvious mistake patterns in this filter — nice.</div>';
   } else {
     html += mistakes.map(mk => '<div class="mistake-card' + (mk.warn ? ' warn' : '') + '"><div class="mistake-title">' + mk.title + '</div><div class="mistake-detail">' + mk.detail + '</div></div>').join('');
   }
+  html += '</details>';
 
   el.innerHTML = html;
 }
