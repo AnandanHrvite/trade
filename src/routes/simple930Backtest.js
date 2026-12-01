@@ -71,7 +71,7 @@ const { fetchCandles } = require("../services/backtestEngine");
 const { fyersErrText } = require("../utils/fyersErr");
 const { faviconLink }  = require("../utils/sharedNav");
 const { getCharges }   = require("../utils/charges");
-const { renderBacktestResults, computeBacktestStats } = require("../utils/backtestUI");
+const { renderBacktestResults, computeBacktestStats, backtestTradesHandler } = require("../utils/backtestUI");
 const { saveResult }   = require("../utils/resultStore");
 const backtestJobs     = require("../utils/backtestJobManager");
 const instrumentConfig = require("../config/instrument");
@@ -692,6 +692,9 @@ function _renderResults(res, from, to, trades, stats, meta) {
 }
 
 // ── Routes ───────────────────────────────────────────────────────────────────
+// One filtered/sorted page of a rendered run's trade table (see backtestUI.js).
+router.get("/trades", backtestTradesHandler);
+
 router.get("/status", (req, res) => {
   const job = backtestJobs.getJob(req.query.jobId);
   if (!job) return res.json({ status: "not_found" });

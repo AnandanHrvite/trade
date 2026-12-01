@@ -23,6 +23,7 @@ const { buildSidebar, sidebarCSS, faviconLink, modalCSS, modalJS, toastJS, aiExp
 const { resolveTheme } = require("../utils/theme");
 const { istDayFromAny } = require("../utils/tradeUtils");
 const CC = require("../utils/consolidationCore");
+const { dailyFilesPaginate, historySessionsPage } = require("../utils/paperHistoryUI");
 
 const _HOME = require("os").homedir();
 const DATA_DIR = path.join(_HOME, "trading-data");
@@ -512,6 +513,10 @@ router.get("/", (req, res) => {
     :root[data-theme="light"] .pager label{color:#4b5769!important;}
     :root[data-theme="light"] .pager select{background:#f8fafc!important;border-color:#e0e4ea!important;color:#334155!important;}
     :root[data-theme="light"] .pager,:root[data-theme="light"] .pager-info{color:#4b5769!important;}
+    @media(max-width:768px){
+      .pager select,.ana-tbl-pager select{min-height:44px;font-size:0.8rem;padding:6px 8px;}
+      .pager-btn,.ana-tbl-pager .btn{min-width:44px;min-height:44px;font-size:0.9rem;}
+    }
     .badge{display:inline-block;padding:2px 7px;border-radius:4px;font-size:0.6rem;font-weight:700;}
     .badge-ce{background:rgba(16,185,129,0.12);color:#10b981;border:0.5px solid rgba(16,185,129,0.25);}
     .badge-pe{background:rgba(239,68,68,0.12);color:#ef4444;border:0.5px solid rgba(239,68,68,0.25);}
@@ -877,7 +882,7 @@ router.get("/", (req, res) => {
       <div class="ana-mini" style="margin-bottom:12px;">
         <h3>🧭 Cross-Mode Comparison</h3>
         <div style="overflow-x:auto;">
-          <table class="ana-tbl">
+          <table class="ana-tbl" data-own-pager>
             <thead><tr>
               <th>Mode</th><th>Trades</th><th>Wins</th><th>Losses</th><th>WR%</th>
               <th>Net P&amp;L</th><th>Avg Win</th><th>Avg Loss</th><th>Profit Factor</th><th>Expectancy</th>
@@ -891,7 +896,7 @@ router.get("/", (req, res) => {
       <div class="ana-row3">
         <div class="ana-mini"><h3>📊 Risk Metrics (overall)</h3><div id="anaRiskMetrics"></div></div>
         <div class="ana-mini"><h3>🔥 Win / Loss Streaks</h3><div id="anaStreaks"></div></div>
-        <div class="ana-mini"><h3>📅 Day-of-Week</h3><div style="overflow-x:auto;"><table class="ana-tbl"><thead><tr><th>Day</th><th>Trades</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaDowBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>📅 Day-of-Week</h3><div style="overflow-x:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Day</th><th>Trades</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaDowBody"></tbody></table></div></div>
       </div>
 
       <!-- Equity / Monthly / Drawdown / Hourly -->
@@ -906,8 +911,8 @@ router.get("/", (req, res) => {
 
       <!-- Reason breakdowns -->
       <div class="ana-row">
-        <div class="ana-mini"><h3>📥 Entry Reason Breakdown</h3><div style="overflow-x:auto;max-height:320px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Reason</th><th>Mode</th><th>Count</th><th>Wins</th><th>Losses</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaEntryBody"></tbody></table></div></div>
-        <div class="ana-mini"><h3>🚪 Exit Reason Breakdown</h3><div style="overflow-x:auto;max-height:320px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Reason</th><th>Mode</th><th>Count</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaExitBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>📥 Entry Reason Breakdown</h3><div style="overflow-x:auto;max-height:320px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Reason</th><th>Mode</th><th>Count</th><th>Wins</th><th>Losses</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaEntryBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>🚪 Exit Reason Breakdown</h3><div style="overflow-x:auto;max-height:320px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Reason</th><th>Mode</th><th>Count</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaExitBody"></tbody></table></div></div>
       </div>
 
       <!-- Loss analysis section -->
@@ -917,27 +922,27 @@ router.get("/", (req, res) => {
         <div class="ana-card"><h3>🔀 CE vs PE Performance</h3><div class="ana-chart-wrap"><canvas id="anaSidePerf"></canvas></div></div>
       </div>
       <div class="ana-row3">
-        <div class="ana-mini"><h3>💀 Top 10 Worst Trades</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Date</th><th>Mode</th><th>Side</th><th>P&amp;L</th><th>Exit</th></tr></thead><tbody id="anaWorstBody"></tbody></table></div></div>
-        <div class="ana-mini"><h3>🔥 Consecutive Loss Streaks</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Start</th><th>Trades</th><th>Total Loss</th><th>Avg Loss</th></tr></thead><tbody id="anaLossStreakBody"></tbody></table></div></div>
-        <div class="ana-mini"><h3>📅 Worst Trading Days</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Date</th><th>Trades</th><th>Day P&amp;L</th><th>Losses</th><th>Worst</th></tr></thead><tbody id="anaWorstDayBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>💀 Top 10 Worst Trades</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Date</th><th>Mode</th><th>Side</th><th>P&amp;L</th><th>Exit</th></tr></thead><tbody id="anaWorstBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>🔥 Consecutive Loss Streaks</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Start</th><th>Trades</th><th>Total Loss</th><th>Avg Loss</th></tr></thead><tbody id="anaLossStreakBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>📅 Worst Trading Days</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Date</th><th>Trades</th><th>Day P&amp;L</th><th>Losses</th><th>Worst</th></tr></thead><tbody id="anaWorstDayBody"></tbody></table></div></div>
       </div>
       <div class="ana-row">
-        <div class="ana-mini"><h3>🚪 Loss by Exit Reason</h3><div style="overflow-x:auto;"><table class="ana-tbl"><thead><tr><th>Reason</th><th>Loss Count</th><th>Total Loss</th><th>Avg Loss</th><th>% of Losses</th></tr></thead><tbody id="anaLossReasonBody"></tbody></table></div></div>
-        <div class="ana-mini"><h3>⏰ Losing Hours</h3><div style="overflow-x:auto;"><table class="ana-tbl"><thead><tr><th>Hour</th><th>Losses</th><th>Loss P&amp;L</th><th>Avg Loss</th><th>Loss%</th></tr></thead><tbody id="anaLossHourBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>🚪 Loss by Exit Reason</h3><div style="overflow-x:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Reason</th><th>Loss Count</th><th>Total Loss</th><th>Avg Loss</th><th>% of Losses</th></tr></thead><tbody id="anaLossReasonBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>⏰ Losing Hours</h3><div style="overflow-x:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Hour</th><th>Losses</th><th>Loss P&amp;L</th><th>Avg Loss</th><th>Loss%</th></tr></thead><tbody id="anaLossHourBody"></tbody></table></div></div>
       </div>
       <div class="ana-row3">
-        <div class="ana-mini" style="grid-column:1 / -1;"><h3>📆 Day-wise Loss</h3><div style="overflow-x:auto;max-height:320px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Date</th><th>Trades</th><th>Losing Trades</th><th>Gross Loss</th><th>Day Net</th></tr></thead><tbody id="anaDayLossBody"></tbody></table></div></div>
+        <div class="ana-mini" style="grid-column:1 / -1;"><h3>📆 Day-wise Loss</h3><div style="overflow-x:auto;max-height:320px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Date</th><th>Trades</th><th>Losing Trades</th><th>Gross Loss</th><th>Day Net</th></tr></thead><tbody id="anaDayLossBody"></tbody></table></div></div>
       </div>
       <div class="ana-row3">
-        <div class="ana-mini" style="grid-column:1 / -1;"><h3>🕯️ Losses by Candles Held</h3><div style="overflow-x:auto;max-height:320px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Date</th><th>Mode</th><th>Side</th><th>Candles Held</th><th>Loss</th><th>Exit</th></tr></thead><tbody id="anaLossCandleBody"></tbody></table></div></div>
+        <div class="ana-mini" style="grid-column:1 / -1;"><h3>🕯️ Losses by Candles Held</h3><div style="overflow-x:auto;max-height:320px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Date</th><th>Mode</th><th>Side</th><th>Candles Held</th><th>Loss</th><th>Exit</th></tr></thead><tbody id="anaLossCandleBody"></tbody></table></div></div>
       </div>
 
       <!-- Best trades -->
       <div class="ana-section-title gain">🏆 Best Performance</div>
       <div class="ana-row3">
-        <div class="ana-mini"><h3>🌟 Top 10 Best Trades</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Date</th><th>Mode</th><th>Side</th><th>P&amp;L</th><th>Exit</th></tr></thead><tbody id="anaBestBody"></tbody></table></div></div>
-        <div class="ana-mini"><h3>📅 Best Trading Days</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Date</th><th>Trades</th><th>Day P&amp;L</th><th>Wins</th><th>Best</th></tr></thead><tbody id="anaBestDayBody"></tbody></table></div></div>
-        <div class="ana-mini"><h3>⏰ Winning Hours</h3><div style="overflow-x:auto;"><table class="ana-tbl"><thead><tr><th>Hour</th><th>Wins</th><th>Win P&amp;L</th><th>Avg Win</th><th>Win%</th></tr></thead><tbody id="anaWinHourBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>🌟 Top 10 Best Trades</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Date</th><th>Mode</th><th>Side</th><th>P&amp;L</th><th>Exit</th></tr></thead><tbody id="anaBestBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>📅 Best Trading Days</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Date</th><th>Trades</th><th>Day P&amp;L</th><th>Wins</th><th>Best</th></tr></thead><tbody id="anaBestDayBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>⏰ Winning Hours</h3><div style="overflow-x:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Hour</th><th>Wins</th><th>Win P&amp;L</th><th>Avg Win</th><th>Win%</th></tr></thead><tbody id="anaWinHourBody"></tbody></table></div></div>
       </div>
 
       <!-- Cross-mode comparison charts -->
@@ -958,26 +963,26 @@ router.get("/", (req, res) => {
         <div class="ana-card"><h3>🎯 NIFTY Spot Move Distribution (points)</h3><div class="ana-chart-wrap"><canvas id="anaSpotMove"></canvas></div></div>
       </div>
       <div class="ana-row">
-        <div class="ana-mini"><h3>⏱ Duration vs P&amp;L (buckets)</h3><div style="overflow-x:auto;"><table class="ana-tbl"><thead><tr><th>Bucket</th><th>Trades</th><th>Wins</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaDurBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>⏱ Duration vs P&amp;L (buckets)</h3><div style="overflow-x:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Bucket</th><th>Trades</th><th>Wins</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaDurBody"></tbody></table></div></div>
         <div class="ana-mini"><h3>🗓 Day × Hour Heatmap (Net P&amp;L)</h3><div id="anaHeatmap" style="font-family:'IBM Plex Mono',monospace;font-size:0.62rem;"></div></div>
       </div>
 
       <!-- Weekly + drawdown stats -->
       <div class="ana-row">
-        <div class="ana-mini"><h3>📅 Weekly Performance</h3><div style="overflow-x:auto;max-height:320px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Week</th><th>Trades</th><th>Wins</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaWeeklyBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>📅 Weekly Performance</h3><div style="overflow-x:auto;max-height:320px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Week</th><th>Trades</th><th>Wins</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaWeeklyBody"></tbody></table></div></div>
         <div class="ana-mini"><h3>📉 Drawdown Stats</h3><div id="anaDdStats"></div></div>
       </div>
 
       <!-- Strike / expiry / symbol concentration -->
       <div class="ana-section-title" style="color:#f59e0b;">🎯 Contract Analytics</div>
       <div class="ana-row3">
-        <div class="ana-mini"><h3>🏷 Top Option Symbols</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Symbol</th><th>Trades</th><th>WR%</th><th>P&amp;L</th></tr></thead><tbody id="anaSymBody"></tbody></table></div></div>
-        <div class="ana-mini"><h3>🎯 Strike Analysis</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Strike</th><th>Trades</th><th>WR%</th><th>P&amp;L</th></tr></thead><tbody id="anaStrikeBody"></tbody></table></div></div>
-        <div class="ana-mini"><h3>📅 Expiry Analysis</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Expiry</th><th>Trades</th><th>WR%</th><th>P&amp;L</th></tr></thead><tbody id="anaExpiryBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>🏷 Top Option Symbols</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Symbol</th><th>Trades</th><th>WR%</th><th>P&amp;L</th></tr></thead><tbody id="anaSymBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>🎯 Strike Analysis</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Strike</th><th>Trades</th><th>WR%</th><th>P&amp;L</th></tr></thead><tbody id="anaStrikeBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>📅 Expiry Analysis</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Expiry</th><th>Trades</th><th>WR%</th><th>P&amp;L</th></tr></thead><tbody id="anaExpiryBody"></tbody></table></div></div>
       </div>
       <div class="ana-row">
-        <div class="ana-mini"><h3>🧬 Strategy Variant Breakdown</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl"><thead><tr><th>Strategy</th><th>Mode</th><th>Trades</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaStratBody"></tbody></table></div></div>
-        <div class="ana-mini"><h3>🔢 Quantity Buckets</h3><div style="overflow-x:auto;"><table class="ana-tbl"><thead><tr><th>Qty</th><th>Trades</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaQtyBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>🧬 Strategy Variant Breakdown</h3><div style="overflow-x:auto;max-height:280px;overflow-y:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Strategy</th><th>Mode</th><th>Trades</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaStratBody"></tbody></table></div></div>
+        <div class="ana-mini"><h3>🔢 Quantity Buckets</h3><div style="overflow-x:auto;"><table class="ana-tbl" data-own-pager><thead><tr><th>Qty</th><th>Trades</th><th>WR%</th><th>P&amp;L</th><th>Avg</th></tr></thead><tbody id="anaQtyBody"></tbody></table></div></div>
       </div>
     </div>
 
@@ -996,7 +1001,7 @@ router.get("/", (req, res) => {
       <div class="panel">
         <h3>Daily Roll-up</h3>
         <div class="tbl-wrap" style="max-height:300px;">
-          <table class="tbl" id="dailyTbl">
+          <table class="tbl" id="dailyTbl" data-own-pager>
             <thead><tr>
               <th class="sortable" data-key="key">Date</th>
               <th class="sortable num" data-key="count">Trades</th>
@@ -1010,7 +1015,7 @@ router.get("/", (req, res) => {
         <div class="pager" data-for="dailyTbl">
           <label>Rows</label>
           <select class="pager-size">
-            <option value="5">5</option><option value="10" selected>10</option><option value="25">25</option><option value="50">50</option><option value="0">All</option>
+            <option value="5" selected>5</option><option value="10">10</option><option value="25">25</option><option value="100">100</option><option value="0">All</option>
           </select>
           <span class="pager-info"></span>
           <button class="btn pager-btn" data-action="first" title="First">«</button>
@@ -1022,7 +1027,7 @@ router.get("/", (req, res) => {
       <div class="panel">
         <h3>Monthly Roll-up</h3>
         <div class="tbl-wrap" style="max-height:300px;">
-          <table class="tbl" id="monthlyTbl">
+          <table class="tbl" id="monthlyTbl" data-own-pager>
             <thead><tr>
               <th class="sortable" data-key="key">Month</th>
               <th class="sortable num" data-key="count">Trades</th>
@@ -1035,7 +1040,7 @@ router.get("/", (req, res) => {
         <div class="pager" data-for="monthlyTbl">
           <label>Rows</label>
           <select class="pager-size">
-            <option value="5">5</option><option value="10" selected>10</option><option value="25">25</option><option value="50">50</option><option value="0">All</option>
+            <option value="5" selected>5</option><option value="10">10</option><option value="25">25</option><option value="100">100</option><option value="0">All</option>
           </select>
           <span class="pager-info"></span>
           <button class="btn pager-btn" data-action="first" title="First">«</button>
@@ -1047,7 +1052,7 @@ router.get("/", (req, res) => {
       <div class="panel">
         <h3>Yearly Roll-up</h3>
         <div class="tbl-wrap" style="max-height:300px;">
-          <table class="tbl" id="yearlyTbl">
+          <table class="tbl" id="yearlyTbl" data-own-pager>
             <thead><tr>
               <th class="sortable" data-key="key">Year</th>
               <th class="sortable num" data-key="count">Trades</th>
@@ -1060,7 +1065,7 @@ router.get("/", (req, res) => {
         <div class="pager" data-for="yearlyTbl">
           <label>Rows</label>
           <select class="pager-size">
-            <option value="5">5</option><option value="10" selected>10</option><option value="25">25</option><option value="50">50</option><option value="0">All</option>
+            <option value="5" selected>5</option><option value="10">10</option><option value="25">25</option><option value="100">100</option><option value="0">All</option>
           </select>
           <span class="pager-info"></span>
           <button class="btn pager-btn" data-action="first" title="First">«</button>
@@ -1074,7 +1079,7 @@ router.get("/", (req, res) => {
     <div class="panel">
       <h3>All Trades (Filtered)</h3>
       <div class="tbl-wrap">
-        <table class="tbl" id="tradesTbl">
+        <table class="tbl" id="tradesTbl" data-own-pager>
           <thead><tr>
             <th>#</th>
             <th class="sortable" data-key="mode">Strategy</th>
@@ -1098,7 +1103,7 @@ router.get("/", (req, res) => {
       <div class="pager" data-for="tradesTbl">
         <label>Rows</label>
         <select class="pager-size">
-          <option value="10">10</option><option value="25" selected>25</option><option value="50">50</option><option value="100">100</option><option value="0">All</option>
+          <option value="5" selected>5</option><option value="10">10</option><option value="25">25</option><option value="100">100</option><option value="0">All</option>
         </select>
         <span class="pager-info"></span>
         <button class="btn pager-btn" data-action="first" title="First">«</button>
@@ -1279,10 +1284,10 @@ function rollup(trades, keyFn){
 
 // ── Sort + pagination state ──────────────────────────────────────────────────
 const TBL_STATE = {
-  dailyTbl:   { sortKey: 'key',  sortDir: 'desc', page: 1, pageSize: 10, totalPages: 1 },
-  monthlyTbl: { sortKey: 'key',  sortDir: 'desc', page: 1, pageSize: 10, totalPages: 1 },
-  yearlyTbl:  { sortKey: 'key',  sortDir: 'desc', page: 1, pageSize: 10, totalPages: 1 },
-  tradesTbl:  { sortKey: 'date', sortDir: 'desc', page: 1, pageSize: 25, totalPages: 1 },
+  dailyTbl:   { sortKey: 'key',  sortDir: 'desc', page: 1, pageSize: 5, totalPages: 1 },
+  monthlyTbl: { sortKey: 'key',  sortDir: 'desc', page: 1, pageSize: 5, totalPages: 1 },
+  yearlyTbl:  { sortKey: 'key',  sortDir: 'desc', page: 1, pageSize: 5, totalPages: 1 },
+  tradesTbl:  { sortKey: 'date', sortDir: 'desc', page: 1, pageSize: 5, totalPages: 1 },
 };
 
 // Rendered (sorted + sliced) arrays kept so copy buttons can map local index → row
@@ -1331,7 +1336,7 @@ function updatePagerUI(tableId, total, shown, page, totalPages){
   if (!total){
     info.textContent = '0 of 0';
   } else if (!st.pageSize){
-    info.textContent = \`All \${total}\`;
+    info.textContent = \`1–\${total} of \${total}\`;
   } else {
     const start = (page - 1) * st.pageSize + 1;
     const end = Math.min(total, start + shown - 1);
@@ -1400,11 +1405,55 @@ function renderRollupTable(id, rows){
   updatePagerUI(id, sorted.length, pg.slice.length, pg.page, pg.totalPages);
 }
 
+// The trades table is paged on the SERVER: /consolidation/data?table=trades
+// takes the same filter query the URL carries (CC.toQuery) plus page,
+// pageSize (0 = All), sort and dir, and returns only that page's rows. The
+// browser-side sort + slice below is kept only as the fallback for a failed
+// request (and for a page script run without fetch), over the same rows.
+let _tradesSeq = 0;
 function renderTradesTable(rows){
+  updateSortIndicators('tradesTbl');
+  if (typeof fetch !== 'function') return renderTradesTableLocal(rows);
+  loadTradesPage(rows);
+}
+async function loadTradesPage(localRows){
+  const st = TBL_STATE.tradesTbl;
+  const seq = ++_tradesSeq;
+  const qs = CC.toQuery(getState());
+  const p = new URLSearchParams(qs.charAt(0) === '?' ? qs.slice(1) : qs);
+  p.set('table', 'trades');
+  p.set('page', String(st.page));
+  p.set('pageSize', String(st.pageSize));
+  p.set('sort', st.sortKey);
+  p.set('dir', st.sortDir);
+  const tb = document.querySelector('#tradesTbl tbody');
+  tb.style.opacity = '0.5';
+  try {
+    const r = await fetch('/consolidation/data?' + p.toString(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    if (seq !== _tradesSeq) return;
+    if (!d || !d.success) throw new Error((d && d.error) || 'bad response');
+    st.page = d.page || 1;
+    paintTradesPage(d.rows || [], d.total || 0, st.page, d.totalPages || 1);
+  } catch (e) {
+    if (seq !== _tradesSeq) return;
+    renderTradesTableLocal(localRows);
+  } finally {
+    if (seq === _tradesSeq) tb.style.opacity = '';
+  }
+}
+function renderTradesTableLocal(rows){
+  const st = TBL_STATE.tradesTbl;
+  const sorted = sortRows(rows, st.sortKey, st.sortDir);
+  const pg = paginate(sorted, st.page, st.pageSize);
+  st.page = pg.page;
+  paintTradesPage(pg.slice, sorted.length, pg.page, pg.totalPages);
+}
+function paintTradesPage(slice, total, page, totalPages){
   const tb = document.querySelector('#tradesTbl tbody');
   const empty = document.getElementById('emptyState');
-  updateSortIndicators('tradesTbl');
-  if (!rows.length){
+  if (!total || !slice.length){
     tb.innerHTML = '';
     empty.style.display = 'block';
     _rendered.tradesTbl = [];
@@ -1413,11 +1462,9 @@ function renderTradesTable(rows){
   }
   empty.style.display = 'none';
   const st = TBL_STATE.tradesTbl;
-  const sorted = sortRows(rows, st.sortKey, st.sortDir);
-  const pg = paginate(sorted, st.page, st.pageSize);
-  st.page = pg.page;
-  _rendered.tradesTbl = pg.slice;
-  const startNo = st.pageSize ? (pg.page - 1) * st.pageSize : 0;
+  _rendered.tradesTbl = slice;
+  const startNo = st.pageSize ? (page - 1) * st.pageSize : 0;
+  const pg = { slice: slice, page: page, totalPages: totalPages };
   // data-label feeds the phone card layout (each cell prints its own heading).
   tb.innerHTML = pg.slice.map((t, i) => \`
     <tr data-i="\${i}" style="background:\${pnlRowBg(t.pnl)};">
@@ -1437,7 +1484,7 @@ function renderTradesTable(rows){
       <td data-label="After exit" class="num c-pe">\${postExitHtml(t.postExit)}</td>
       <td data-label="" class="c-copy"><div class="td-btns"><button class="btn" onclick="openTrade(\${i})" aria-label="Trade details">🔍</button><button class="btn" onclick="copyOne(\${i})" aria-label="Copy trade">📋</button></div></td>
     </tr>\`).join('');
-  updatePagerUI('tradesTbl', sorted.length, pg.slice.length, pg.page, pg.totalPages);
+  updatePagerUI('tradesTbl', total, pg.slice.length, pg.page, pg.totalPages);
 }
 
 function esc(s){
@@ -2069,12 +2116,13 @@ function anaEnhance(tbodyId, rowsHtml, emptyHtml, opts){
   const tb = document.getElementById(tbodyId);
   if (!tb) return;
   const table = tb.closest('table');
+  table.setAttribute('data-own-pager', '');  // the shared auto-pager must not page it twice
   const wrap  = table.parentElement;
   const mini  = wrap.parentElement;
 
   let st = _anaTblState.get(tbodyId);
   if (!st){
-    st = { rows:[], emptyHtml:'', filter:'', sortIdx:-1, sortDir:1, page:0, size:10, opts };
+    st = { rows:[], emptyHtml:'', filter:'', sortIdx:-1, sortDir:1, page:0, size:5, opts };
     _anaTblState.set(tbodyId, st);
 
     if (opts.filter){
@@ -2105,10 +2153,10 @@ function anaEnhance(tbodyId, rowsHtml, emptyHtml, opts){
       pg.className = 'ana-tbl-pager';
       pg.innerHTML = '<label>Rows</label>'
         + '<select class="ana-tbl-size">'
-        +   '<option value="5">5</option>'
-        +   '<option value="10" selected>10</option>'
+        +   '<option value="5" selected>5</option>'
+        +   '<option value="10">10</option>'
         +   '<option value="25">25</option>'
-        +   '<option value="50">50</option>'
+        +   '<option value="100">100</option>'
         +   '<option value="0">All</option>'
         + '</select>'
         + '<span class="ana-tbl-pager-info"></span>'
@@ -2958,7 +3006,75 @@ applyFilters();
 // enough. Sent exactly as res.json() would: same bytes, same Content-Type.
 let _dataBody = null;
 let _dataKey  = null;
+
+// ── All Trades table, server-side (filter → sort → page) ─────────────────────
+// Same rows the page embeds (loadConsolidatedTrades), the same filter
+// (CC.parseQuery + CC.filterTrades) and the same sort rules as the page's
+// sortValue/cmpVals, so a server page is exactly the slice the browser would cut.
+const TRADE_SORT_KEYS = new Set(["mode", "market", "date", "side", "symbol", "qty", "entryPrice",
+  "exitPrice", "entryTime", "exitTime", "pnl", "exitReason", "peBest"]);
+let _ctRows = null, _ctKey = null, _ctAt = 0;
+function _consolidatedRowsCached() {
+  const key = _sourcesSig() + "#" + SOURCES.map((src) => (_modeEnabled(src.mode) ? "1" : "0")).join("");
+  // Short TTL on top of the signature: retired books / post-exit files are not in it.
+  if (_ctRows && key === _ctKey && Date.now() - _ctAt < 10000) return _ctRows;
+  _ctRows = loadConsolidatedTrades().trades;
+  _ctKey = key;
+  _ctAt = Date.now();
+  return _ctRows;
+}
+// "D/M/YYYY, HH:MM[:SS]" (either order) → sortable number; -Infinity when unparsable,
+// exactly as the page's timeStrToNum.
+function _timeNum(s) {
+  if (!s) return -Infinity;
+  const str = String(s);
+  const d = str.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  const c = str.match(/(\d{1,2}):(\d{2})/);
+  if (!d || !c) return -Infinity;
+  return Date.UTC(+d[3], +d[2] - 1, +d[1], +c[1], +c[2]);
+}
+function _tradeSortValue(row, key) {
+  if (key === "entryTime" || key === "exitTime") return _timeNum(row[key]);
+  if (key === "peBest") return row.postExit && row.postExit.bestPts != null ? row.postExit.bestPts : null;
+  return row[key];
+}
+function _cmpVals(a, b, dir) {
+  if (a == null && b == null) return 0;
+  if (a == null) return 1;
+  if (b == null) return -1;
+  let r;
+  if (typeof a === "number" && typeof b === "number") r = a - b;
+  else r = String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+  return dir === "asc" ? r : -r;
+}
+/**
+ * One page of the All Trades table.
+ * @param {string} search  raw query string (the page's CC.toQuery filters)
+ * @param {Object} query   req.query — page, pageSize (5/10/25/100, 0|"all" = All), sort, dir
+ */
+function tradesTablePage(search, query, rowsIn) {
+  query = query || {};
+  const f = CC.parseQuery(search);
+  const rows = CC.filterTrades(rowsIn || _consolidatedRowsCached(), f, CC.istToday());
+  const sort = TRADE_SORT_KEYS.has(String(query.sort)) ? String(query.sort) : "date";
+  const dir = query.dir === "asc" ? "asc" : "desc";
+  const sorted = rows.slice().sort((a, b) => _cmpVals(_tradeSortValue(a, sort), _tradeSortValue(b, sort), dir));
+  const pg = dailyFilesPaginate(sorted, { page: query.page, pageSize: query.pageSize === undefined ? 5 : query.pageSize });
+  return { success: true, ...pg, sort, dir };
+}
 router.get("/data", (req, res) => {
+  // ?table=trades — one server-side page of the All Trades table.
+  // ?table=history — one server-side page of a paper history page's sessions.
+  // Both live on /data because it is the read-only path app.js already lets
+  // the page fetch without the API secret. No `table` → the unchanged feed below.
+  if (req.query.table === "trades") {
+    try { return res.json(tradesTablePage((req.url.split("?")[1] || ""), req.query)); }
+    catch (err) { return res.status(500).json({ success: false, error: err.message }); }
+  }
+  if (req.query.table === "history") {
+    const out = historySessionsPage(String(req.query.prefix || "").slice(0, 120), req.query);
+    return res.status(out.success ? 200 : 404).json(out);
+  }
   const key = _sourcesSig() + "#" + SOURCES.map((src) => (_modeEnabled(src.mode) ? "1" : "0")).join("");
   if (_dataBody === null || key !== _dataKey) {
     _dataBody = JSON.stringify({ success: true, trades: loadAllTrades() });
@@ -3015,3 +3131,5 @@ module.exports.loadConsolidatedTrades = loadConsolidatedTrades;
 module.exports.journalsFor = journalsFor;
 module.exports.extraOf = extraOf;
 module.exports.postExitRecordFor = postExitRecordFor;
+// Server-side page of the All Trades table — for tests.
+module.exports.tradesTablePage = tradesTablePage;

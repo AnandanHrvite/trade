@@ -15,7 +15,10 @@
  * Routes:
  *   GET  /cache-files                         → UI page
  *   GET  /cache-files/groups                  → JSON: per-group {fileCount,totalSize,exists}
- *   GET  /cache-files/list?group=&page=&pageSize=  → JSON: paged files for one group
+ *   GET  /cache-files/list?group=&page=&pageSize=&sort=&dir=&q=&tag=
+ *                                             → JSON: paged files for one group
+ *                                               (pageSize 5|10|25|100|all; sort
+ *                                               name|tag|session|size|mtime)
  *   GET  /cache-files/view?group=&path=       → JSON: file content (text, capped)
  *   GET  /cache-files/download?group=&path=   → stream one raw file
  *   GET  /cache-files/download-all?group=     → stream group as .tar.gz
@@ -312,12 +315,43 @@ function listFiles(group) {
   return out;
 }
 
-function parsePaging(req, defaultSize = 10, maxSize = 500) {
+// ?page= / ?pageSize=. null when ?page is absent (legacy callers get every row).
+// The UI offers 5 / 10 / 25 / 100 / All; ?pageSize=all (or 0) returns every row.
+function parsePaging(req, defaultSize = 5, maxSize = 100) {
   const rawPage = req.query.page;
   if (rawPage === undefined || rawPage === null || rawPage === "") return null;
+  const rawSize = String(req.query.pageSize == null ? "" : req.query.pageSize).trim().toLowerCase();
+  if (rawSize === "all" || rawSize === "0") return { page: 1, pageSize: Infinity, all: true };
   const page = Math.max(1, parseInt(rawPage, 10) || 1);
-  const pageSize = Math.min(Math.max(parseInt(req.query.pageSize, 10) || defaultSize, 1), maxSize);
-  return { page, pageSize };
+  const pageSize = Math.min(Math.max(parseInt(rawSize, 10) || defaultSize, 1), maxSize);
+  return { page, pageSize, all: false };
+}
+
+// ?sort= keys for /list. Default is newest-modified first (listFiles' order).
+const FILE_SORTS = {
+  name:    f => f.rel,
+  tag:     f => f.tag || "",
+  session: f => f.sessionDate || "",
+  size:    f => f.size,
+  mtime:   f => f.mtimeMs,
+};
+function parseSort(req) {
+  const k = String(req.query.sort || "");
+  const key = Object.prototype.hasOwnProperty.call(FILE_SORTS, k) ? k : "mtime";
+  const d = String(req.query.dir || "").toLowerCase();
+  const dir = d === "asc" || d === "desc" ? d : (key === "name" || key === "tag" ? "asc" : "desc");
+  return { key, dir };
+}
+// Stable sort; numbers numerically, text case-insensitive natural; blanks last.
+function sortRows(rows, getter, dir) {
+  const sign = dir === "asc" ? 1 : -1;
+  const isEmpty = (v) => v === null || v === undefined || v === "";
+  return rows.slice().sort((a, b) => {
+    const va = getter(a), vb = getter(b);
+    if (isEmpty(va) || isEmpty(vb)) return isEmpty(va) === isEmpty(vb) ? 0 : (isEmpty(va) ? 1 : -1);
+    if (typeof va === "number" && typeof vb === "number") return (va - vb) * sign;
+    return String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: "base" }) * sign;
+  });
 }
 
 // ── GET /cache-files/groups — summary for every group ───────────────────────
@@ -360,21 +394,34 @@ router.get("/list", async (req, res) => {
   if (group.tagged && tagFilter && STRATEGY_BADGE[tagFilter]) {
     files = files.filter(f => f.tag === tagFilter);
   }
+  // scopeTotal/totalSize describe what Download All / Delete All act on (group,
+  // or group + strategy). The ?q= search only narrows the table, never those.
   const totalSize = files.reduce((s, f) => s + f.size, 0);
-  const paging = parsePaging(req, 10);
+  const scopeTotal = files.length;
+  const q = String(req.query.q || "").trim().toLowerCase().slice(0, 200);
+  if (q) {
+    files = files.filter(f => f.rel.toLowerCase().includes(q) ||
+      (f.tag && f.tag.includes(q)) || (f.sessionDate && f.sessionDate.includes(q)));
+  }
+  const sort = parseSort(req);
+  if (!(sort.key === "mtime" && sort.dir === "desc")) files = sortRows(files, FILE_SORTS[sort.key], sort.dir);
+  const paging = parsePaging(req);
   const total = files.length;
-  const slice = paging
-    ? files.slice((paging.page - 1) * paging.pageSize, (paging.page - 1) * paging.pageSize + paging.pageSize)
-    : files;
+  let page = 1, pageSize = total, slice = files;
+  if (paging && !paging.all) {
+    pageSize = paging.pageSize;
+    page = Math.min(paging.page, Math.max(1, Math.ceil(total / pageSize))); // clamp after deletes
+    slice = files.slice((page - 1) * pageSize, page * pageSize);
+  }
   res.json({
     success: true,
     group: key,
     tagged: !!group.tagged,
     tags: Array.from(tagsPresent).sort(),
     tagFilter: (group.tagged && tagFilter && STRATEGY_BADGE[tagFilter]) ? tagFilter : null,
-    page: paging ? paging.page : 1,
-    pageSize: paging ? paging.pageSize : total,
-    total, totalSize, unfilteredTotal,
+    page, pageSize, all: !!(paging && paging.all),
+    total, scopeTotal, totalSize, unfilteredTotal,
+    sort: sort.key, dir: sort.dir,
     count: slice.length,
     rows: slice,
   });
@@ -565,6 +612,12 @@ router.get("/", (req, res) => {
     .overview { display:flex; align-items:center; justify-content:space-between; gap:12px; border-bottom:1px solid #1a2236; margin-bottom:14px; padding-bottom:10px; flex-wrap:wrap; }
     .overview-meta { font-size:0.72rem; color:var(--muted-1,#8ba1c2); font-family:'IBM Plex Mono',monospace; }
     .page-size-ctrl { display:flex; align-items:center; gap:8px; font-size:0.66rem; color:var(--muted-1,#8ba1c2); text-transform:uppercase; letter-spacing:0.5px; }
+    .overview-ctrls { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .file-search { padding:6px 10px; background:#0a1528; border:1px solid #1e3a5a; border-radius:6px; color:#c8d8f0; font-family:inherit; font-size:0.72rem; outline:none; min-width:220px; }
+    .tbl-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+    .th-sort { background:none; border:0; padding:0; margin:0; font:inherit; color:inherit; text-transform:inherit; letter-spacing:inherit; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+    .th-sort:hover, .th-sort.on { color:#60a5fa; }
+    .th-sort .sort-ind { font-size:0.7em; }
     .page-size-ctrl select { padding:5px 9px; background:#0a1528; border:1px solid #1e3a5a; border-radius:6px; color:#c8d8f0; font-family:inherit; font-size:0.72rem; outline:none; }
     .pager { display:flex; align-items:center; justify-content:space-between; padding:8px 14px; background:#08111e; border-top:1px solid #121a2a; gap:10px; flex-wrap:wrap; }
     .pager-info { font-size:0.66rem; color:var(--muted-1,#8ba1c2); font-family:'IBM Plex Mono',monospace; }
@@ -637,6 +690,15 @@ router.get("/", (req, res) => {
       .page { padding:14px; }
       table { font-size:0.66rem; }
       th, td { padding:6px 8px; }
+      /* Phone: full-width controls and 44px tap targets; the table scrolls
+         inside its own box (.tbl-scroll) so the page never scrolls sideways. */
+      .overview-ctrls, .file-search { width:100%; min-width:0; }
+      .file-search, .page-size-ctrl select, .tag-filter select { min-height:44px; font-size:16px; }
+      .th-sort { min-height:44px; }
+      .actions { flex-wrap:wrap; }
+      .btn { min-height:44px; padding:8px 12px; }
+      .pager-btns button { min-height:44px; padding:6px 14px; }
+      .tv-close { min-width:44px; min-height:44px; }
     }
 
     /* ── LIGHT THEME OVERRIDES (UI_THEME=light) ───────────────────────── */
@@ -647,7 +709,9 @@ router.get("/", (req, res) => {
     :root[data-theme="light"] .overview { border-bottom-color:#e0e4ea; }
     :root[data-theme="light"] .overview-meta { color:#4b5769; }
     :root[data-theme="light"] .page-size-ctrl { color:#4b5769; }
-    :root[data-theme="light"] .page-size-ctrl select { background:#fff; border-color:#e0e4ea; color:#334155; }
+    :root[data-theme="light"] .page-size-ctrl select,
+    :root[data-theme="light"] .file-search { background:#fff; border-color:#e0e4ea; color:#334155; }
+    :root[data-theme="light"] .th-sort:hover, :root[data-theme="light"] .th-sort.on { color:#1d4ed8; }
     :root[data-theme="light"] .pager { background:#f8fafc; border-top-color:#e0e4ea; }
     :root[data-theme="light"] .pager-info, :root[data-theme="light"] .pager-btns .pager-page { color:#4b5769; }
     :root[data-theme="light"] .pager-btns button { background:#fff; border-color:#e0e4ea; color:#475569; }
@@ -689,15 +753,18 @@ ${embed ? '' : buildSidebar('tradeLogs', false)}
 
   <div class="overview">
     <div class="overview-meta" id="overviewMeta">Loading…</div>
-    <div class="page-size-ctrl">
-      <label for="pageSizeSelect">Rows per page</label>
-      <select id="pageSizeSelect" onchange="onPageSizeChange()">
-        <option value="5">5</option>
-        <option value="10">10</option>
-        <option value="25">25</option>
-        <option value="50">50</option>
-        <option value="100">100</option>
-      </select>
+    <div class="overview-ctrls">
+      <input id="fileSearch" class="file-search" type="text" inputmode="search" placeholder="Search file name, strategy, date" aria-label="Search cache files" oninput="onSearchInput()"/>
+      <div class="page-size-ctrl">
+        <label for="pageSizeSelect">Rows per page</label>
+        <select id="pageSizeSelect" onchange="onPageSizeChange()">
+          <option value="5">5</option>
+          <option value="10">10</option>
+          <option value="25">25</option>
+          <option value="100">100</option>
+          <option value="all">All</option>
+        </select>
+      </div>
     </div>
   </div>
 
@@ -749,14 +816,47 @@ ${embed ? '' : buildSidebar('tradeLogs', false)}
     return '<span class="tag ' + b.cls + '">' + b.label + '</span>';
   }
 
+  // 5 / 10 / 25 / 100, or 0 = "All" (sent to the server as pageSize=all).
+  var PAGE_SIZES = [5, 10, 25, 100];
   var _pageSize = (function(){
     try {
-      var v = parseInt(localStorage.getItem('cacheFiles_pageSize'), 10);
-      if (v === 5 || v === 10 || v === 25 || v === 50 || v === 100) return v;
+      var raw = localStorage.getItem('cacheFiles_pageSize');
+      if (raw === 'all') return 0;
+      var v = parseInt(raw, 10);
+      if (PAGE_SIZES.indexOf(v) !== -1) return v;
     } catch (_) {}
-    return 10;
+    return 5;
   })();
+  function psParam() { return _pageSize === 0 ? 'all' : String(_pageSize); }
   var _page = {}; // group key -> current page
+  var _sortBy = {}; // group key -> { key, dir } (server-side sort)
+  var _search = ''; // global file search, applied server-side to every group
+  var _searchTimer = null;
+  var SORT_DEFAULT_DIR = { name:'asc', tag:'asc', session:'desc', size:'desc', mtime:'desc' };
+  function sortOf(key) { return _sortBy[key] || { key:'mtime', dir:'desc' }; }
+  function thSort(groupKey, key, label) {
+    var s = sortOf(groupKey), on = s.key === key;
+    return '<th aria-sort="' + (on ? (s.dir === 'asc' ? 'ascending' : 'descending') : 'none') + '">' +
+      '<button type="button" class="th-sort' + (on ? ' on' : '') + '" onclick="setSort(\\'' + groupKey + '\\',\\'' + key + '\\')" title="Sort by ' + label + '">' +
+      label + '<span class="sort-ind">' + (on ? (s.dir === 'asc' ? '▲' : '▼') : '') + '</span></button></th>';
+  }
+  function setSort(groupKey, key) {
+    var s = sortOf(groupKey);
+    _sortBy[groupKey] = s.key === key
+      ? { key: key, dir: s.dir === 'asc' ? 'desc' : 'asc' }
+      : { key: key, dir: SORT_DEFAULT_DIR[key] || 'asc' };
+    _page[groupKey] = 1;
+    loadGroupSection(groupKey);
+  }
+  // Debounced: one request per pause in typing, every group back to page 1.
+  function onSearchInput() {
+    clearTimeout(_searchTimer);
+    _searchTimer = setTimeout(function(){
+      _search = (document.getElementById('fileSearch').value || '').trim();
+      Object.keys(_page).forEach(function(k){ _page[k] = 1; });
+      GROUPS.forEach(function(g){ loadGroupSection(g.key); });
+    }, 250);
+  }
 
   function fmtSize(n) {
     if (n == null) return '—';
@@ -777,27 +877,31 @@ ${embed ? '' : buildSidebar('tradeLogs', false)}
 
   function initPageSizeSelector() {
     var el = document.getElementById('pageSizeSelect');
-    if (el) el.value = String(_pageSize);
+    if (el) el.value = psParam();
   }
 
   function onPageSizeChange() {
-    var v = parseInt(document.getElementById('pageSizeSelect').value, 10);
-    if (![5, 10, 25, 50, 100].includes(v)) v = 10;
+    var raw = document.getElementById('pageSizeSelect').value;
+    var v = raw === 'all' ? 0 : parseInt(raw, 10);
+    if (v !== 0 && PAGE_SIZES.indexOf(v) === -1) v = 5;
     _pageSize = v;
-    try { localStorage.setItem('cacheFiles_pageSize', String(v)); } catch (_) {}
+    try { localStorage.setItem('cacheFiles_pageSize', psParam()); } catch (_) {}
     Object.keys(_page).forEach(function(k){ _page[k] = 1; });
     GROUPS.forEach(function(g){ loadGroupSection(g.key); });
   }
 
-  function pagerHtml(groupKey, page, pageSize, total) {
+  // "All" (server all flag) shows the x–y of N range with no buttons.
+  function pagerHtml(groupKey, page, pageSize, total, all) {
+    if (all || !pageSize) pageSize = Math.max(1, total);
     var maxPage = Math.max(1, Math.ceil(total / pageSize));
     var p = Math.min(page, maxPage);
     var start = total === 0 ? 0 : (p - 1) * pageSize + 1;
     var end = Math.min(p * pageSize, total);
     var prevDisabled = p <= 1 ? ' disabled' : '';
     var nextDisabled = p >= maxPage ? ' disabled' : '';
-    return '<div class="pager">' +
-      '<div class="pager-info">' + (total === 0 ? '0 files' : ('Showing ' + start + '–' + end + ' of ' + total)) + '</div>' +
+    var info = '<div class="pager-info">' + (total === 0 ? '0 files' : ('Showing ' + start + '–' + end + ' of ' + total)) + '</div>';
+    if (maxPage <= 1) return '<div class="pager">' + info + '</div>';
+    return '<div class="pager">' + info +
       '<div class="pager-btns">' +
         '<button onclick="goPage(\\'' + groupKey + '\\',-1)"' + prevDisabled + '>‹ Prev</button>' +
         '<span class="pager-page">Page ' + p + ' / ' + maxPage + '</span>' +
@@ -840,8 +944,11 @@ ${embed ? '' : buildSidebar('tradeLogs', false)}
     var g = groupMeta(key);
     var page = _page[key] || 1;
     var tf = _tagFilter[key] || '';
-    var url = '/cache-files/list?group=' + encodeURIComponent(key) + '&page=' + page + '&pageSize=' + _pageSize +
-      (tf ? '&tag=' + encodeURIComponent(tf) : '');
+    var s = sortOf(key);
+    var url = '/cache-files/list?group=' + encodeURIComponent(key) + '&page=' + page + '&pageSize=' + psParam() +
+      '&sort=' + s.key + '&dir=' + s.dir +
+      (tf ? '&tag=' + encodeURIComponent(tf) : '') +
+      (_search ? '&q=' + encodeURIComponent(_search) : '');
     return fetch(url, { cache: 'no-store' })
       .then(function(r){ return r.json(); })
       .then(function(d){
@@ -852,6 +959,7 @@ ${embed ? '' : buildSidebar('tradeLogs', false)}
         var gm = groupMeta(key);
         if (gm) { gm.fileCount = (d.unfilteredTotal != null ? d.unfilteredTotal : d.total); gm.totalSize = d.totalSize; }
         updateOverview();
+        _page[key] = d.page || 1; // server clamps past-the-end pages (after deletes)
         el.innerHTML = renderSectionHTML(g, d);
       })
       .catch(function(){
@@ -865,10 +973,14 @@ ${embed ? '' : buildSidebar('tradeLogs', false)}
     var total = d.total || 0;
     var tagged = !!d.tagged;
     var tf = _tagFilter[g.key] || '';
-    var stratTh  = tagged ? '<th>Strategy</th><th>Session</th>' : '';
+    // Download All / Delete All act on the group (or group + strategy), never the
+    // search subset — so their counts come from scopeTotal, not the table total.
+    var scopeTotal = d.scopeTotal != null ? d.scopeTotal : total;
+    var stratTh  = tagged ? thSort(g.key, 'tag', 'Strategy') + thSort(g.key, 'session', 'Session') : '';
     var bodyHtml = rows.length === 0
-      ? '<div class="empty">No files' + (tf ? ' for ' + escHtml((STRAT_BADGE[tf]||{}).label || tf) : '') + ' in ' + escHtml(g.label) + '.</div>'
-      : '<table><thead><tr><th>File</th>' + stratTh + '<th>Size</th><th>Modified (IST)</th><th></th></tr></thead><tbody>' +
+      ? '<div class="empty">No files' + (tf ? ' for ' + escHtml((STRAT_BADGE[tf]||{}).label || tf) : '') + (_search ? ' matching “' + escHtml(_search) + '”' : '') + ' in ' + escHtml(g.label) + '.</div>'
+      : '<div class="tbl-scroll"><table data-own-pager><thead><tr>' + thSort(g.key, 'name', 'File') + stratTh +
+        thSort(g.key, 'size', 'Size') + thSort(g.key, 'mtime', 'Modified (IST)') + '<th></th></tr></thead><tbody>' +
         rows.map(function(r){
           var pEnc = encodeURIComponent(r.rel);
           var pJs  = "'" + escAttr(r.rel) + "'";
@@ -886,7 +998,7 @@ ${embed ? '' : buildSidebar('tradeLogs', false)}
               '<button class="btn btn-delete"   onclick="delFile(\\''+g.key+'\\',' + pJs + ')">🗑 Delete</button>' +
             '</div></td>' +
           '</tr>';
-        }).join('') + '</tbody></table>';
+        }).join('') + '</tbody></table></div>';
     // Strategy filter dropdown — only for tagged groups that actually hold tags.
     var filterHtml = '';
     if (tagged && (d.tags || []).length) {
@@ -896,23 +1008,23 @@ ${embed ? '' : buildSidebar('tradeLogs', false)}
       }).join('');
       filterHtml = '<div class="tag-filter"><span>Strategy</span><select onchange="onTagFilter(\\''+g.key+'\\',this.value)">' + opts + '</select></div>';
     }
-    var dlAll = total > 0
-      ? '<a class="btn btn-download" href="/cache-files/download-all?group=' + g.key + (tf ? '&tag=' + encodeURIComponent(tf) : '') + '" title="Download all ' + total + ' files as a .tar.gz">⬇ Download All (' + total + ')</a>'
+    var dlAll = scopeTotal > 0
+      ? '<a class="btn btn-download" href="/cache-files/download-all?group=' + g.key + (tf ? '&tag=' + encodeURIComponent(tf) : '') + '" title="Download all ' + scopeTotal + ' files as a .tar.gz">⬇ Download All (' + scopeTotal + ')</a>'
       : '';
-    var delLabel = tf ? ('Delete All ' + ((STRAT_BADGE[tf]||{}).label || tf) + ' (' + total + ')') : ('Delete All (' + total + ')');
-    var delAll = total > 0
-      ? '<button class="btn btn-delete" onclick="delAll(\\''+g.key+'\\','+total+')" title="Delete '+(tf?'every '+escHtml((STRAT_BADGE[tf]||{}).label||tf)+' file':'every file in this group')+'">🗑 ' + escHtml(delLabel) + '</button>'
+    var delLabel = tf ? ('Delete All ' + ((STRAT_BADGE[tf]||{}).label || tf) + ' (' + scopeTotal + ')') : ('Delete All (' + scopeTotal + ')');
+    var delAll = scopeTotal > 0
+      ? '<button class="btn btn-delete" onclick="delAll(\\''+g.key+'\\','+scopeTotal+')" title="Delete '+(tf?'every '+escHtml((STRAT_BADGE[tf]||{}).label||tf)+' file':'every file in this group')+'">🗑 ' + escHtml(delLabel) + '</button>'
       : '';
     var head = '<div class="mode-head">' +
         '<div class="mode-name ' + g.cls + '">' + g.icon + ' ' + escHtml(g.label) + '</div>' +
         '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
           filterHtml +
-          '<div class="mode-meta">' + total + ' file' + (total === 1 ? '' : 's') + ' · ' + fmtSize(d.totalSize) + '</div>' +
+          '<div class="mode-meta">' + scopeTotal + ' file' + (scopeTotal === 1 ? '' : 's') + ' · ' + fmtSize(d.totalSize) + (_search ? ' · ' + total + ' match' + (total === 1 ? '' : 'es') : '') + '</div>' +
           dlAll + delAll +
         '</div>' +
       '</div>' +
       (g.desc ? '<div class="mode-desc">' + escHtml(g.desc) + '</div>' : '');
-    return head + bodyHtml + (total > _pageSize ? pagerHtml(g.key, d.page, d.pageSize, total) : '');
+    return head + bodyHtml + (total > 0 ? pagerHtml(g.key, d.page, d.pageSize, total, d.all) : '');
   }
 
   function onTagFilter(groupKey, val) {

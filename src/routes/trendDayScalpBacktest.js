@@ -41,7 +41,7 @@ const tdsStrategy = require("../strategies/trend_day_scalp");
 const { fetchCandlesCachedBT } = require("../services/backtestEngine");
 const { faviconLink } = require("../utils/sharedNav");
 const { getCharges } = require("../utils/charges");
-const { renderBacktestResults, computeBacktestStats } = require("../utils/backtestUI");
+const { renderBacktestResults, computeBacktestStats, backtestTradesHandler } = require("../utils/backtestUI");
 const { saveResult } = require("../utils/resultStore");
 const backtestJobs = require("../utils/backtestJobManager");
 const tradeGuards = require("../utils/tradeGuards");
@@ -309,6 +309,9 @@ async function runTrendDayScalpBacktest(intraday, mkt) {
 }
 
 // ── Routes ──────────────────────────────────────────────────────────────────
+// One filtered/sorted page of a rendered run's trade table (see backtestUI.js).
+router.get("/trades", backtestTradesHandler);
+
 router.get("/status", (req, res) => {
   const job = backtestJobs.getJob(req.query.jobId);
   if (!job) return res.json({ status: "not_found" });

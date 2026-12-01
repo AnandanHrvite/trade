@@ -20,7 +20,8 @@
  *
  * Routes:
  *   GET  /replay                   → UI page
- *   GET  /replay/list              → JSON list of recorded sessions
+ *   GET  /replay/list              → JSON list of recorded sessions (paged +
+ *                                    filtered + sorted when page/pageSize/… given)
  *   GET  /replay/preflight         → JSON: { ok, reason? }; safe-to-replay check
  *   POST /replay/run               → JSON: run a replay; returns trades + pnl
  *
@@ -47,10 +48,79 @@ const tickRecorder = require("../utils/tickRecorder");
 
 const TICKS_ROOT = tickRecorder._internals.ROOT_DIR;
 
+// Server-side filter + sort + page for the Recorded-sessions table.
+// Sort getters; null (e.g. duration of a session with no stop marker) always
+// sorts last regardless of direction.
+const SESS_SORTS = {
+  start:     s => s.startTs || 0,
+  date:      s => s.date || "",
+  mode:      s => s.mode || "",
+  sessionId: s => s.sessionId || "",
+  duration:  s => (s.durationMs == null ? null : s.durationMs),
+  warmup:    s => s.warmupCandles || 0,
+};
+const SESS_PAGE_SIZE_DEFAULT = 5;
+const SESS_PAGE_SIZE_MAX     = 1000;
+
+function pageSessions(sessions, q) {
+  const mode   = String(q.mode || "");
+  const from   = String(q.dateFrom || "");
+  const to     = String(q.dateTo || "");
+  const search = String(q.search || "").trim().toLowerCase();
+  const rows = (sessions || []).filter(s =>
+    (!mode || s.mode === mode) &&
+    (!from || (s.date || "") >= from) &&
+    (!to   || (s.date || "") <= to) &&
+    (!search || String(s.sessionId || "").toLowerCase().includes(search) || String(s.date || "").includes(search)));
+
+  const sort = Object.prototype.hasOwnProperty.call(SESS_SORTS, q.sort) ? q.sort : "start";
+  const dir  = q.dir === "asc" ? "asc" : "desc";
+  const sign = dir === "asc" ? 1 : -1;
+  const get  = SESS_SORTS[sort];
+  rows.sort((a, b) => {
+    const va = get(a), vb = get(b);
+    if (va == null || vb == null) {
+      if (va == null && vb != null) return 1;
+      if (vb == null && va != null) return -1;
+    } else {
+      const c = typeof va === "string" ? va.localeCompare(vb) : va - vb;
+      if (c) return c * sign;
+    }
+    return ((a.startTs || 0) - (b.startTs || 0)) * sign;
+  });
+
+  const rawSize = String(q.pageSize == null ? "" : q.pageSize).trim().toLowerCase();
+  let pageSize;
+  if (rawSize === "all" || rawSize === "0") pageSize = 0;            // 0 = All
+  else {
+    pageSize = parseInt(rawSize, 10);
+    if (!Number.isFinite(pageSize) || pageSize < 1) pageSize = SESS_PAGE_SIZE_DEFAULT;
+    pageSize = Math.min(pageSize, SESS_PAGE_SIZE_MAX);
+  }
+  const total     = rows.length;
+  const pageCount = pageSize ? Math.max(1, Math.ceil(total / pageSize)) : 1;
+  let page = parseInt(q.page, 10);
+  if (!Number.isFinite(page) || page < 1) page = 1;
+  if (page > pageCount) page = pageCount;
+  const pageRows = pageSize ? rows.slice((page - 1) * pageSize, page * pageSize) : rows;
+  return { total, totalAll: (sessions || []).length, page, pageSize, pageCount, sort, dir, rows: pageRows };
+}
+
+// GET /replay/list
+//   No paging params → legacy full list { ok, dates, sessions } (the page's
+//   range picker / mode dropdown / replay lookups use this).
+//   Any of page/pageSize/sort/dir/mode/dateFrom/dateTo/search → server-side
+//   filtered + sorted page { ok, total, totalAll, page, pageSize, pageCount, sort, dir, rows }.
+//   pageSize: 5/10/25/100…, 0 or 'all' = every matching row. Default 5.
+const SESS_PAGED_KEYS = ["page", "pageSize", "sort", "dir", "mode", "dateFrom", "dateTo", "search"];
 router.get("/list", (req, res) => {
   try {
     const date = req.query.date || undefined;
-    res.json({ ok: true, ...tickReplay.listRecordings(date) });
+    const list = tickReplay.listRecordings(date);
+    if (!SESS_PAGED_KEYS.some(k => req.query[k] !== undefined)) {
+      return res.json({ ok: true, ...list });
+    }
+    res.json({ ok: true, ...pageSessions(list.sessions, req.query) });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
@@ -455,6 +525,18 @@ pre { background:#0a0f1c; padding:12px; border-radius:6px; overflow:auto; font-s
 .sess-input { background:#0a0f1c; color:#e2e8f0; border:1px solid #1e293b; border-radius:6px; padding:6px 10px; font-size:0.8rem; min-width:120px; }
 .sess-input:focus { outline:none; border-color:#3b82f6; }
 .sess-pager { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; align-items:center; margin-top:10px; }
+/* Sortable column headers (Recorded sessions = server sort, range table = client sort) */
+.th-sort { background:none; border:0; padding:4px 0; margin:0; color:inherit; font:inherit; text-transform:inherit; letter-spacing:inherit; cursor:pointer; white-space:nowrap; text-align:inherit; }
+.th-sort:hover, .th-sort.active { color:#e2e8f0; }
+.th-sort:focus-visible { outline:2px solid #3b82f6; outline-offset:2px; border-radius:3px; }
+th.num .th-sort { width:100%; text-align:right; }
+/* Wide tables scroll inside their card on phones instead of the whole page */
+#sessions-table, .rng-tbl-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+#sessions-table table, .rng-tbl-wrap table { min-width:560px; }
+.rng-tbl-bar { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.rng-tbl-bar .sess-input { min-width:0; }
+@media (max-width:600px) { .th-sort { padding:10px 0; } .pager-btn { min-width:40px; min-height:40px; } }
+:root[data-theme="light"] .th-sort:hover, :root[data-theme="light"] .th-sort.active { color:#0f172a !important; }
 .pager-btn { background:#0f172a; color:#cbd5e1; border:1px solid #1e293b; padding:4px 10px; border-radius:4px; cursor:pointer; font-size:0.8rem; min-width:32px; }
 .pager-btn:hover:not(:disabled) { background:#1e293b; }
 .pager-btn:disabled { opacity:0.4; cursor:not-allowed; }
@@ -685,10 +767,11 @@ ${buildSidebar('replay', false)}
         <input id="sess-filter-to" type="date" class="sess-input" title="Show sessions on or before this date">
         <input id="sess-filter-search" type="search" class="sess-input" placeholder="Search ID or date…" title="Search session ID or date (YYYY-MM-DD)">
         <select id="sess-per-page" class="sess-input" title="Rows per page">
+          <option value="5" selected>5 / page</option>
           <option value="10">10 / page</option>
-          <option value="25" selected>25 / page</option>
-          <option value="50">50 / page</option>
+          <option value="25">25 / page</option>
           <option value="100">100 / page</option>
+          <option value="0">All</option>
         </select>
         <button class="row-btn" onclick="downloadAll()" title="Download the filtered days' tick folders as one zip (every recorded day when no filter is set)">⬇ Download all</button>
         <button class="row-btn danger" onclick="deleteAllRecordings(this)" title="Delete what the table is showing, up to yesterday. No mode filter: the whole day folder goes (raw ticks, markers, market context — for every strategy that day). Mode filter set: only those sessions are dropped, raw ticks kept. Today's recording is kept. Irreversible.">🗑 Delete all</button>
@@ -953,10 +1036,12 @@ let _rangeChartData = {};
 let _rangeFilter = { strategy: 'all', show: 'all' };
 function setRangeFilter(key, val) {
   _rangeFilter[key] = val;
+  _rngTbl.page = 1;
   if (_CN_RANGE_ROWS && _CN_RANGE_ROWS.length) renderRangeResult(_CN_RANGE_ROWS, _CN_RANGE_CTX);
 }
 function resetRangeFilter() {
   _rangeFilter = { strategy: 'all', show: 'all' };
+  _rngTbl.page = 1;
   if (_CN_RANGE_ROWS && _CN_RANGE_ROWS.length) renderRangeResult(_CN_RANGE_ROWS, _CN_RANGE_CTX);
 }
 // Distinct strategies present (preserves first-seen order).
@@ -1251,8 +1336,12 @@ async function clearReplayCache(btn) {
   }
 }
 
-// Filter + pagination state for the Recorded sessions table.
-let _sessFilter = { mode: '', search: '', dateFrom: '', dateTo: '', page: 1, perPage: 25 };
+// Filter + sort + pagination state for the Recorded sessions table. Filtering,
+// sorting and paging all happen on the server (/replay/list?page=…); the full
+// _allSessionsCache is still loaded separately for the range picker, the mode
+// dropdown and per-row replay lookups. perPage 0 = All.
+let _sessFilter = { mode: '', search: '', dateFrom: '', dateTo: '', page: 1, perPage: 5, sort: 'start', dir: 'desc' };
+let _sessReqSeq = 0;
 
 function _escapeHtml(s) {
   return String(s == null ? '' : s)
@@ -1265,33 +1354,86 @@ function _escapeHtml(s) {
 // like onclick="fn(...)". E.g. "abc" → &quot;abc&quot; → fn("abc").
 function _jsAttr(v) { return _escapeHtml(JSON.stringify(v)); }
 
-function _filteredSessions() {
-  const q = (_sessFilter.search || '').trim().toLowerCase();
-  return (_allSessionsCache || [])
-    .filter(s => !_sessFilter.mode || s.mode === _sessFilter.mode)
-    .filter(s => !_sessFilter.dateFrom || (s.date || '') >= _sessFilter.dateFrom)
-    .filter(s => !_sessFilter.dateTo || (s.date || '') <= _sessFilter.dateTo)
-    .filter(s => !q || (s.sessionId || '').toLowerCase().includes(q) || (s.date || '').includes(q))
-    .sort((a, b) => (b.startTs || 0) - (a.startTs || 0));
+// Query string for the server-side sessions list. pageSize 'all' fetches every
+// row matching the current filters (bulk download / delete use that).
+function _sessQuery(page, pageSize) {
+  const p = new URLSearchParams();
+  p.set('page', String(page));
+  p.set('pageSize', pageSize === 0 ? 'all' : String(pageSize));
+  p.set('sort', _sessFilter.sort);
+  p.set('dir', _sessFilter.dir);
+  if (_sessFilter.mode)     p.set('mode', _sessFilter.mode);
+  if (_sessFilter.dateFrom) p.set('dateFrom', _sessFilter.dateFrom);
+  if (_sessFilter.dateTo)   p.set('dateTo', _sessFilter.dateTo);
+  const q = (_sessFilter.search || '').trim();
+  if (q) p.set('search', q);
+  return '/replay/list?' + p.toString();
 }
 
-function renderSessions() {
+// Every session matching the current filters (all pages) — from the server.
+async function _fetchFilteredSessions() {
+  const r = await fetch(_sessQuery(1, 0));
+  const data = await r.json();
+  if (!data.ok) throw new Error(data.error || 'list failed');
+  return Array.isArray(data.rows) ? data.rows : [];
+}
+
+function setSessSort(key) {
+  // Default order ('start' = newest first) is shown on the Date header, so the
+  // first Date click flips it rather than re-applying the same direction.
+  if (_sessFilter.sort === key || (key === 'date' && _sessFilter.sort === 'start')) {
+    _sessFilter.dir = _sessFilter.dir === 'asc' ? 'desc' : 'asc';
+    _sessFilter.sort = key;
+  } else {
+    _sessFilter.sort = key;
+    // Text columns read naturally A→Z; date/number columns newest/biggest first.
+    _sessFilter.dir = (key === 'mode' || key === 'sessionId') ? 'asc' : 'desc';
+  }
+  _sessFilter.page = 1;
+  renderSessions();
+}
+
+function _sessTh(label, key) {
+  // 'start' (the default order) is newest-first by start time — show it on Date.
+  const active = _sessFilter.sort === key || (key === 'date' && _sessFilter.sort === 'start');
+  const arrow = active ? (_sessFilter.dir === 'asc' ? ' ▲' : ' ▼') : '';
+  const aria = active ? (_sessFilter.dir === 'asc' ? 'ascending' : 'descending') : 'none';
+  return '<th aria-sort="' + aria + '"><button type="button" class="th-sort' + (active ? ' active' : '') +
+         '" onclick="setSessSort(' + _jsAttr(key) + ')" title="Sort by ' + label + '">' + label + arrow + '</button></th>';
+}
+
+async function renderSessions() {
   const tableDiv = document.getElementById('sessions-table');
   const metaDiv  = document.getElementById('sessions-meta');
   const pagerDiv = document.getElementById('sessions-pager');
   if (!tableDiv) return;
 
-  const rows = _filteredSessions();
-  const total = rows.length;
-  const perPage = _sessFilter.perPage;
-  const pageCount = Math.max(1, Math.ceil(total / perPage));
-  if (_sessFilter.page > pageCount) _sessFilter.page = pageCount;
-  const start = (_sessFilter.page - 1) * perPage;
-  const pageRows = rows.slice(start, start + perPage);
+  const seq = ++_sessReqSeq;
+  let data;
+  try {
+    const r = await fetch(_sessQuery(_sessFilter.page, _sessFilter.perPage));
+    data = await r.json();
+  } catch (e) {
+    if (seq !== _sessReqSeq) return;
+    tableDiv.innerHTML = '<div class="empty">Fetch failed: ' + _escapeHtml(e.message) + '</div>';
+    return;
+  }
+  if (seq !== _sessReqSeq) return;   // a newer filter/page request superseded this one
+  if (!data || !data.ok) {
+    tableDiv.innerHTML = '<div class="empty">Error: ' + _escapeHtml((data && data.error) || 'unknown') + '</div>';
+    metaDiv.textContent = '';
+    pagerDiv.innerHTML = '';
+    return;
+  }
+
+  const total = data.total || 0;
+  const pageRows = Array.isArray(data.rows) ? data.rows : [];
+  _sessFilter.page = data.page || 1;   // server clamps past-the-end pages
+  const pageCount = data.pageCount || 1;
 
   if (total === 0) {
     tableDiv.innerHTML = '<div class="empty">' +
-      ((_allSessionsCache || []).length === 0
+      (!data.totalAll
         ? 'No recordings yet. Run a paper session — it auto-records and will appear here.'
         : 'No sessions match the current filter.') +
       '</div>';
@@ -1300,10 +1442,14 @@ function renderSessions() {
     return;
   }
 
-  metaDiv.textContent = 'Showing ' + (start + 1) + '–' + Math.min(start + perPage, total) +
-                        ' of ' + total + (total === (_allSessionsCache || []).length ? '' : ' (filtered)');
+  const start = data.pageSize ? (data.page - 1) * data.pageSize : 0;
+  metaDiv.textContent = 'Showing ' + (start + 1) + '–' + (start + pageRows.length) +
+                        ' of ' + total + (total === data.totalAll ? '' : ' (filtered)');
 
-  let html = '<table><thead><tr><th>Date</th><th>Mode</th><th>Session ID</th><th>Duration</th><th>Warmup</th><th>Actions</th></tr></thead><tbody>';
+  let html = '<table data-own-pager><thead><tr>' +
+    _sessTh('Date', 'date') + _sessTh('Mode', 'mode') + _sessTh('Session ID', 'sessionId') +
+    _sessTh('Duration', 'duration') + _sessTh('Warmup', 'warmup') +
+    '<th>Actions</th></tr></thead><tbody>';
   for (const s of pageRows) {
     const tag = modeTag(s.mode);
     const dur = s.durationMs != null ? Math.floor(s.durationMs / 60000) + ' min' : '—';
@@ -1348,15 +1494,16 @@ function renderSessions() {
   pagerDiv.innerHTML = _renderPager(_sessFilter.page, pageCount);
 }
 
-function _renderPager(page, pageCount) {
+function _renderPager(page, pageCount, gotoFn) {
   if (pageCount <= 1) return '';
+  const fn = gotoFn || 'gotoSessionsPage';
   const out = [];
   const btn = (label, target, opts) => {
     const dis = opts && opts.disabled ? 'disabled' : '';
     const cls = 'pager-btn' + (opts && opts.active ? ' active' : '');
     const title = opts && opts.title ? ' title="' + opts.title + '"' : '';
     return '<button class="' + cls + '" ' + dis + title +
-           ' onclick="gotoSessionsPage(' + target + ')">' + label + '</button>';
+           ' onclick="' + fn + '(' + target + ')">' + label + '</button>';
   };
   out.push(btn('«', 1, { disabled: page === 1, title: 'First' }));
   out.push(btn('‹', page - 1, { disabled: page === 1, title: 'Previous' }));
@@ -1395,6 +1542,9 @@ function _populateModeFilter() {
     modes.map(m => '<option value="' + _escapeHtml(m) + '">' + _escapeHtml(m) + '</option>').join('');
   // Preserve user's prior selection if still applicable
   if (prev && modes.includes(prev)) sel.value = prev;
+  // Keep the server-side filter in step when the old mode vanished (e.g. its
+  // last session was deleted) — otherwise the table would stay filtered to it.
+  _sessFilter.mode = sel.value;
 }
 
 async function loadSessions() {
@@ -1488,10 +1638,13 @@ async function copySessionId(sid, btn) {
   setTimeout(() => { btn.textContent = origLabel; }, 1500);
 }
 
-function downloadAll() {
+async function downloadAll() {
   // Honour the table's filters: zip only the days the user can currently see.
   // Days, not sessions — a day folder is the unit on disk (all modes share it).
-  var days = [...new Set(_filteredSessions().map(s => s.date).filter(Boolean))].sort();
+  var filtered;
+  try { filtered = await _fetchFilteredSessions(); }
+  catch (e) { alert('Download failed: ' + e.message); return; }
+  var days = [...new Set(filtered.map(s => s.date).filter(Boolean))].sort();
   var all = (_allSessionsCache || []).length;
   var q = (days.length && days.length !== [...new Set((_allSessionsCache || []).map(s => s.date))].length)
     ? '?days=' + encodeURIComponent(days.join(','))
@@ -1539,7 +1692,9 @@ async function deleteAllRecordings(btn) {
   // delete too: a day folder on disk is shared by every strategy that ran that
   // day, so deleting the folder would take other strategies' ticks with it.
   // With a mode filter we drop just those sessions' markers instead.
-  const rows = _filteredSessions();
+  let rows;
+  try { rows = await _fetchFilteredSessions(); }
+  catch (e) { alert('Delete all failed: ' + e.message); return; }
   const isFiltered = rows.length !== (_allSessionsCache || []).length;
   const modeFiltered = !!_sessFilter.mode;
   if (!rows.length) { alert('No sessions match the current filter — nothing to delete.'); return; }
@@ -2305,6 +2460,115 @@ function pickSessionsInRange(from, to, mode) {
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.startTs || 0) - (b.startTs || 0)));
 }
 
+// ── Per-session range table: client-side sort + pagination ───────────────
+// Rows come from the finished (or streaming) run already in memory, so paging
+// is local. perPage 0 = All. Totals row always covers the whole filtered view.
+let _rngTbl = { page: 1, perPage: 5, sort: '', dir: 'asc' };   // sort '' = run order
+let _rngTblView = [];
+let _rngTblTotalsHtml = '';
+function _rngOk(x) { return !!(x && x.ok); }
+const _RNG_SORTS = {
+  date:      v => v.r.session.date || '',
+  mode:      v => v.r.session.mode || '',
+  sessionId: v => v.r.session.sessionId || '',
+  bPnl:      v => _rngOk(v.r.baseline) ? (v.r.baseline.sessionPnl || 0) : null,
+  bTrd:      v => _rngOk(v.r.baseline) ? (v.r.baseline.tradeCount || 0) : null,
+  sPnl:      v => _rngOk(v.r.sim) ? (v.r.sim.sessionPnl || 0) : null,
+  sTrd:      v => _rngOk(v.r.sim) ? (v.r.sim.tradeCount || 0) : null,
+  dPnl:      v => (_rngOk(v.r.baseline) && _rngOk(v.r.sim)) ? cmpDelta(v.r.baseline.sessionPnl || 0, v.r.sim.sessionPnl || 0) : null,
+  dTrd:      v => (_rngOk(v.r.baseline) && _rngOk(v.r.sim)) ? ((v.r.sim.tradeCount || 0) - (v.r.baseline.tradeCount || 0)) : null,
+};
+function setRngTblSort(key) {
+  if (_rngTbl.sort === key) _rngTbl.dir = _rngTbl.dir === 'asc' ? 'desc' : 'asc';
+  else { _rngTbl.sort = key; _rngTbl.dir = (key === 'date' || key === 'mode' || key === 'sessionId') ? 'asc' : 'desc'; }
+  _rngTbl.page = 1;
+  _renderRangeTable();
+}
+function setRngTblPerPage(v) {
+  _rngTbl.perPage = parseInt(v, 10) || 0;
+  _rngTbl.page = 1;
+  _renderRangeTable();
+}
+function gotoRngTblPage(p) {
+  _rngTbl.page = Math.max(1, p);
+  _renderRangeTable();
+}
+function _rngTh(label, key, isNum) {
+  const active = _rngTbl.sort === key;
+  const arrow = active ? (_rngTbl.dir === 'asc' ? ' ▲' : ' ▼') : '';
+  const aria = active ? (_rngTbl.dir === 'asc' ? 'ascending' : 'descending') : 'none';
+  return '<th' + (isNum ? ' class="num"' : '') + ' aria-sort="' + aria + '"><button type="button" class="th-sort' +
+         (active ? ' active' : '') + '" onclick="setRngTblSort(' + _jsAttr(key) + ')" title="Sort by ' + label + '">' +
+         label + arrow + '</button></th>';
+}
+function _renderRangeTable() {
+  const host = document.getElementById('rng-sess-tbl');
+  if (!host) return;
+  let rows = _rngTblView.slice();
+  const get = _RNG_SORTS[_rngTbl.sort];
+  if (get) {
+    const sign = _rngTbl.dir === 'asc' ? 1 : -1;
+    rows.sort((a, b) => {
+      const va = get(a), vb = get(b);
+      if (va == null || vb == null) {
+        if (va == null && vb != null) return 1;    // errored / missing side always last
+        if (vb == null && va != null) return -1;
+      } else {
+        const c = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
+        if (c) return c * sign;
+      }
+      return a.idx - b.idx;
+    });
+  }
+  const total = rows.length;
+  const perPage = _rngTbl.perPage || Math.max(1, total);
+  const pageCount = Math.max(1, Math.ceil(total / perPage));
+  if (_rngTbl.page > pageCount) _rngTbl.page = pageCount;
+  const start = (_rngTbl.page - 1) * perPage;
+  const pageRows = rows.slice(start, start + perPage);
+
+  let sizeOpts = '';
+  for (const o of [['5', '5 / page'], ['10', '10 / page'], ['25', '25 / page'], ['100', '100 / page'], ['0', 'All']]) {
+    sizeOpts += '<option value="' + o[0] + '"' + (String(_rngTbl.perPage) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+  }
+  let html = '<div class="rng-tbl-bar">' +
+      '<span class="muted">Showing ' + (total ? (start + 1) + '–' + (start + pageRows.length) : '0') + ' of ' + total + ' session' + (total === 1 ? '' : 's') + '</span>' +
+      '<select class="sess-input" onchange="setRngTblPerPage(this.value)" title="Rows per page">' + sizeOpts + '</select>' +
+    '</div>';
+  html += '<div class="rng-tbl-wrap"><table class="range-table" data-own-pager><thead><tr>' +
+    _rngTh('Date', 'date') + _rngTh('Strategy', 'mode') + _rngTh('Session ID', 'sessionId') +
+    _rngTh('Live P&L', 'bPnl', true) + _rngTh('Trades', 'bTrd', true) +
+    _rngTh('Replay P&L', 'sPnl', true) + _rngTh('Trades', 'sTrd', true) +
+    _rngTh('Δ P&L', 'dPnl', true) + _rngTh('Δ Trades', 'dTrd', true) +
+    '</tr></thead><tbody>';
+  for (const v of pageRows) {
+    const r = v.r;
+    const bOk = r.baseline && r.baseline.ok;
+    const sOk = r.sim && r.sim.ok;
+    const bPnl = bOk ? (r.baseline.sessionPnl || 0) : null;
+    const sPnl = sOk ? (r.sim.sessionPnl      || 0) : null;
+    const bTrd = bOk ? (r.baseline.tradeCount || 0) : null;
+    const sTrd = sOk ? (r.sim.tradeCount      || 0) : null;
+    const dP = (bOk && sOk) ? cmpDelta(bPnl, sPnl) : null;
+    const dT = (bOk && sOk) ? (sTrd - bTrd) : null;
+    const rowTag = modeTag(r.session.mode);
+    html += '<tr>' +
+      '<td>' + r.session.date + '</td>' +
+      '<td><span class="tag ' + rowTag + '">' + r.session.mode + '</span></td>' +
+      '<td><code style="font-size:0.7rem;color:#94a3b8;">' + r.session.sessionId + '</code></td>' +
+      '<td class="num">' + (bOk ? (bPnl >= 0 ? '+' : '') + '₹' + bPnl.toFixed(2) : '<span style="color:#ef4444;">err</span>') + '</td>' +
+      '<td class="num">' + (bOk ? bTrd : '–') + '</td>' +
+      '<td class="num">' + (sOk ? (sPnl >= 0 ? '+' : '') + '₹' + sPnl.toFixed(2) : '<span style="color:#ef4444;">err</span>') + '</td>' +
+      '<td class="num">' + (sOk ? sTrd : '–') + '</td>' +
+      '<td class="num ' + (dP == null ? '' : deltaClass(dP)) + '">' + (dP == null ? '–' : fmtRupee(dP)) + '</td>' +
+      '<td class="num ' + (dT == null ? '' : deltaClass(dT)) + '">' + (dT == null ? '–' : (dT > 0 ? '+' : '') + dT) + '</td>' +
+      '</tr>';
+  }
+  html += '</tbody><tfoot>' + _rngTblTotalsHtml + '</tfoot></table></div>';
+  html += '<div class="sess-pager">' + _renderPager(_rngTbl.page, pageCount, 'gotoRngTblPage') + '</div>';
+  host.innerHTML = html;
+}
+
 function renderRangeResult(rows, context) {
   // rows: [{ session, baseline, sim }]
   // context: { mode, label, from, to } — describes what was run
@@ -2465,35 +2729,13 @@ function renderRangeResult(rows, context) {
   html += statsLine;
   html += _rangeRollupHtml(view);
 
-  // Per-session breakdown
-  html += '<table class="range-table"><thead><tr><th>Date</th><th>Strategy</th><th>Session ID</th><th class="num">Live P&L</th><th class="num">Trades</th><th class="num">Replay P&L</th><th class="num">Trades</th><th class="num">Δ P&L</th><th class="num">Δ Trades</th></tr></thead><tbody>';
-  for (const v of view) {
-    const r = v.r;
-    const bOk = r.baseline && r.baseline.ok;
-    const sOk = r.sim && r.sim.ok;
-    const bPnl = bOk ? (r.baseline.sessionPnl || 0) : null;
-    const sPnl = sOk ? (r.sim.sessionPnl      || 0) : null;
-    const bTrd = bOk ? (r.baseline.tradeCount || 0) : null;
-    const sTrd = sOk ? (r.sim.tradeCount      || 0) : null;
-    const dP = (bOk && sOk) ? cmpDelta(bPnl, sPnl) : null;
-    const dT = (bOk && sOk) ? (sTrd - bTrd) : null;
-    const rowTag = modeTag(r.session.mode);
-    html += '<tr>' +
-      '<td>' + r.session.date + '</td>' +
-      '<td><span class="tag ' + rowTag + '">' + r.session.mode + '</span></td>' +
-      '<td><code style="font-size:0.7rem;color:#94a3b8;">' + r.session.sessionId + '</code></td>' +
-      '<td class="num">' + (bOk ? (bPnl >= 0 ? '+' : '') + '₹' + bPnl.toFixed(2) : '<span style="color:#ef4444;">err</span>') + '</td>' +
-      '<td class="num">' + (bOk ? bTrd : '–') + '</td>' +
-      '<td class="num">' + (sOk ? (sPnl >= 0 ? '+' : '') + '₹' + sPnl.toFixed(2) : '<span style="color:#ef4444;">err</span>') + '</td>' +
-      '<td class="num">' + (sOk ? sTrd : '–') + '</td>' +
-      '<td class="num ' + (dP == null ? '' : deltaClass(dP)) + '">' + (dP == null ? '–' : fmtRupee(dP)) + '</td>' +
-      '<td class="num ' + (dT == null ? '' : deltaClass(dT)) + '">' + (dT == null ? '–' : (dT > 0 ? '+' : '') + dT) + '</td>' +
-      '</tr>';
-  }
+  // Per-session breakdown — sorted/paged client-side in its own container
+  // (_renderRangeTable) so a page/sort click doesn't rebuild the charts below.
+  _rngTblView = view;
   const totalsLabel = hasBaseline
     ? 'Totals (' + bothOkCount + ' compared / ' + sOkCount + ' replayed)'
     : 'Totals (' + sOkCount + ' replayed, no baseline)';
-  html += '<tr class="totals">' +
+  _rngTblTotalsHtml = '<tr class="totals">' +
     '<td colspan="3">' + totalsLabel + '</td>' +
     '<td class="num">' + (hasBaseline ? (totBPnl >= 0 ? '+' : '') + '₹' + totBPnl.toFixed(2) : '–') + '</td>' +
     '<td class="num">' + (hasBaseline ? totBTrd : '–') + '</td>' +
@@ -2502,7 +2744,7 @@ function renderRangeResult(rows, context) {
     '<td class="num ' + (hasDelta ? deltaClass(dPnl) : '') + '">' + (hasDelta ? fmtRupee(dPnl) : '–') + '</td>' +
     '<td class="num ' + (hasDelta ? deltaClass(dTrd) : '') + '">' + (hasDelta ? ((dTrd > 0 ? '+' : '') + dTrd) : '–') + '</td>' +
   '</tr>';
-  html += '</tbody></table>';
+  html += '<div id="rng-sess-tbl"></div>';
 
   // Per-session candlestick chart + clean trade table (same as the per-row
   // single-session result). Single ok session → expanded + drawn immediately;
@@ -2538,6 +2780,7 @@ function renderRangeResult(rows, context) {
   }
 
   el.innerHTML = html;
+  _renderRangeTable();
 
   // Draw the auto-opened single-session chart now that the DOM exists.
   for (const cid of drawNow) {
@@ -2593,6 +2836,7 @@ async function runRange(btn) {
 async function runSessionsBatch(sessions, context, btn, btnRestoreText) {
   const useCurrentSettings = !!context.useCurrentSettings;
   _rangeFilter = { strategy: 'all', show: 'all' }; // fresh run → clear stale filter
+  _rngTbl.page = 1;
   btn.disabled = true;
   const _origBtnText = btn.textContent;
   btn.textContent = '⏳ Running…';
@@ -2847,7 +3091,7 @@ function applySessDateShortcut(val) {
     });
   }
   if (perPage) perPage.addEventListener('change', () => {
-    _sessFilter.perPage = parseInt(perPage.value, 10) || 25;
+    _sessFilter.perPage = parseInt(perPage.value, 10) || 0;
     _sessFilter.page = 1;
     renderSessions();
   });
@@ -2893,3 +3137,4 @@ function openReplaySingleReport(){
 });
 
 module.exports = router;
+module.exports._pageSessions = pageSessions;   // exposed for tests

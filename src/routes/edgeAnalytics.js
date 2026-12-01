@@ -321,12 +321,6 @@ ${multiSelectCSS()}
     .tbl td{padding:7px 10px;border-top:0.5px solid #0e1e36;color:#c8d8f0;text-align:right;}
     .tbl td:first-child{text-align:left;}
     .tbl tr:hover td{background:rgba(56,189,248,0.05);}
-    .pager{display:flex;align-items:center;gap:6px;margin-top:10px;font-family:'IBM Plex Mono',monospace;font-size:0.64rem;color:var(--muted-1,#8ba1c2);flex-wrap:wrap;}
-    .pg-info{margin-right:auto;}
-    .pg-btn{background:#04090f;border:0.5px solid #0e1e36;color:#7dd3fc;padding:4px 9px;border-radius:5px;font-family:inherit;font-size:0.72rem;line-height:1;cursor:pointer;min-width:30px;min-height:28px;}
-    .pg-btn:hover:not(:disabled){background:#0c4a6e;}
-    .pg-btn:disabled{opacity:0.35;cursor:default;color:var(--muted-2,#6d85a8);}
-    .pg-num{padding:0 4px;color:#c8d8f0;}
     .badge-mode{padding:2px 7px;border-radius:4px;font-size:0.58rem;font-weight:700;letter-spacing:0.5px;}
     .badge-EMA_RSI_ST{background:rgba(59,130,246,0.12);color:#3b82f6;border:0.5px solid rgba(59,130,246,0.3);}
     .badge-EMA_RSI_ST_V2{background:rgba(56,189,248,0.12);color:#38bdf8;border:0.5px solid rgba(56,189,248,0.3);}
@@ -381,10 +375,6 @@ ${multiSelectCSS()}
     :root[data-theme="light"] .empty{color:#5c6b7f!important;}
     :root[data-theme="light"] .sect{color:#4b5769!important;}
     :root[data-theme="light"] .sect::after{background:#e0e4ea!important;}
-    :root[data-theme="light"] .pager{color:#4b5769!important;}
-    :root[data-theme="light"] .pg-btn{background:#f8fafc!important;border-color:#e0e4ea!important;color:#0369a1!important;}
-    :root[data-theme="light"] .pg-btn:hover:not(:disabled){background:#e0f2fe!important;}
-    :root[data-theme="light"] .pg-num{color:#1e293b!important;}
     /* The rewriter has an entry for the resting fill (#0c4a6e) but none for the
        hover (#0e5a84), so hovering turned the button dark under already-lightened
        text. Paint both states here so it reads as a solid button either way. */
@@ -938,14 +928,13 @@ function fmtMin(m){ if(m===null||m===undefined) return '—'; if(m<60) return Ma
 
 // ── pagination ─────────────────────────────────────────────────────────────
 // Tables can grow unbounded (By Exit Reason has one row per distinct reason
-// string), so each is rendered a page at a time. Rows are computed once per
-// filter change and held here; paging only re-paints its own wrapper, never
-// re-runs stats(). Page resets to 1 whenever render() rebuilds the tables.
-const PAGE_SIZE = 10;
+// string). Rows are computed once per filter change and painted in full; the
+// shared table pager (sharedNav tableEnhancerJS, injected on every page) adds
+// the 5/10/25/100/All pages, column sort and row filter on top.
 const TBL = {};
 
 function registerTable(key, head, rows, rowFn){
-  TBL[key] = { head, rows, rowFn, page: 1 };
+  TBL[key] = { head, rows, rowFn };
   return '<div id="tw-'+key+'"></div>';
 }
 
@@ -953,27 +942,9 @@ function paintTable(key){
   const t = TBL[key];
   const el = document.getElementById('tw-'+key);
   if(!t || !el) return;
-  const total = t.rows.length;
-  const pages = Math.max(1, Math.ceil(total/PAGE_SIZE));
-  if(t.page > pages) t.page = pages;
-  if(t.page < 1)     t.page = 1;
-  const start = (t.page-1)*PAGE_SIZE;
-  const slice = t.rows.slice(start, start+PAGE_SIZE);
-
-  let h='<div class="tblwrap"><table class="tbl"><thead><tr>'+t.head+'</tr></thead><tbody>';
-  for(const r of slice) h+=t.rowFn(r);
+  let h='<div class="tblwrap"><table class="tbl" data-pager-key="edge-'+key+'"><thead><tr>'+t.head+'</tr></thead><tbody>';
+  for(const r of t.rows) h+=t.rowFn(r);
   h+='</tbody></table></div>';
-  if(total > PAGE_SIZE){
-    const first = t.page===1, last = t.page===pages;
-    h+='<div class="pager">'
-      +'<span class="pg-info">'+(start+1)+'–'+Math.min(start+PAGE_SIZE,total)+' of '+total+'</span>'
-      +'<button class="pg-btn" data-pg="'+key+'" data-go="1"'+(first?' disabled':'')+' title="First">«</button>'
-      +'<button class="pg-btn" data-pg="'+key+'" data-go="'+(t.page-1)+'"'+(first?' disabled':'')+' title="Previous">‹</button>'
-      +'<span class="pg-num">'+t.page+' / '+pages+'</span>'
-      +'<button class="pg-btn" data-pg="'+key+'" data-go="'+(t.page+1)+'"'+(last?' disabled':'')+' title="Next">›</button>'
-      +'<button class="pg-btn" data-pg="'+key+'" data-go="'+pages+'"'+(last?' disabled':'')+' title="Last">»</button>'
-      +'</div>';
-  }
   el.innerHTML = h;
 }
 
@@ -981,12 +952,6 @@ function paintTable(key){
 document.getElementById('content').addEventListener('click', e=>{
   const dp = e.target.closest('[data-dayp]');
   if(dp){ if(DAYP_SPLIT!==dp.dataset.dayp){ DAYP_SPLIT=dp.dataset.dayp; render(); } return; }
-  const b = e.target.closest('.pg-btn');
-  if(!b || b.disabled) return;
-  const t = TBL[b.dataset.pg];
-  if(!t) return;
-  t.page = +b.dataset.go;
-  paintTable(b.dataset.pg);
 });
 
 function modeTable(arr){

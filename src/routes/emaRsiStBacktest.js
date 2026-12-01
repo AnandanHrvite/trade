@@ -1,6 +1,6 @@
 const express = require("express");
 const router  = express.Router();
-const { engineResultView } = require("../utils/backtestUI");
+const { engineResultView, registerTradesRun, backtestTradesHandler, tradesPagerClientJS } = require("../utils/backtestUI");
 const { fetchCandles, fetchCandlesCachedBT, runBacktest } = require("../services/backtestEngine");
 const { getActiveStrategy, ACTIVE } = require("../strategies");
 const { saveResult } = require("../utils/resultStore");
@@ -29,6 +29,9 @@ function buildNav(active) {
 
 
 // ── Job status endpoint (polled by progress page) ────────────────────────────
+// One filtered/sorted page of a rendered run's trade table (see backtestUI.js).
+router.get("/trades", backtestTradesHandler);
+
 router.get("/status", (req, res) => {
   const job = backtestJobs.getJob(req.query.jobId);
   if (!job) return res.json({ status: "not_found" });
@@ -226,6 +229,9 @@ router.get("/", async (req, res) => {
     const tradesTruncated = tradesData.length > MAX_EMBEDDED_TRADES;
     const tradesForPage = tradesTruncated ? tradesData.slice(0, MAX_EMBEDDED_TRADES) : tradesData;
     const tradesJSON = JSON.stringify(tradesForPage).replace(/<\/script>/gi, "<\\/script>");
+    // The trade table pages from the server over the FULL list (not the capped
+    // embed); the embed still feeds Day P&L / Analytics / Copy / AI export.
+    const runKey = registerTradesRun(tradesData, { searchFields: ["reason"], winIncludesZero: true });
 
     res.setHeader("Content-Type", "text/html");
     return res.send(`<!DOCTYPE html>
@@ -428,7 +434,7 @@ ${buildSidebar('emaRsiStBacktest', false)}
       <button class="copy-btn" onclick="copyDayView(this)" style="margin-left:auto;">📋 Copy Day View</button>
     </div>
     <div class="tw">
-      <table>
+      <table data-own-pager>
         <thead><tr>
           <th>Date</th>
           <th>Trades</th>
@@ -443,7 +449,7 @@ ${buildSidebar('emaRsiStBacktest', false)}
     <div class="pag" style="margin-top:8px;">
       <label style="font-size:0.6rem;text-transform:uppercase;letter-spacing:1px;color:var(--muted-1,#8ba1c2);">Rows</label>
       <select id="dwPageSize" style="background:#0d1320;border:1px solid #1a2236;color:#c8d8f0;padding:4px 6px;border-radius:5px;font-size:0.7rem;font-family:inherit;cursor:pointer;">
-        <option value="5">5</option><option value="10" selected>10</option><option value="25">25</option><option value="50">50</option><option value="0">All</option>
+        <option value="5" selected>5</option><option value="10">10</option><option value="25">25</option><option value="100">100</option><option value="0">All</option>
       </select>
       <span class="pag-info" id="dwPagerInfo"></span>
       <button id="dwFirst" title="First">«</button>
@@ -568,9 +574,10 @@ ${buildSidebar('emaRsiStBacktest', false)}
       <option value="loss">Losses only</option>
     </select>
     <select id="fPP" onchange="doFilter()">
-      <option value="5">5/page</option>
-      <option value="10" selected>10/page</option>
+      <option value="5" selected>5/page</option>
+      <option value="10">10/page</option>
       <option value="25">25/page</option>
+      <option value="100">100/page</option>
       <option value="9999">All</option>
     </select>
     <span class="tbar-count" id="cntLabel"></span>
@@ -581,7 +588,7 @@ ${buildSidebar('emaRsiStBacktest', false)}
 
   <!-- Table -->
   <div class="tw">
-    <table>
+    <table data-own-pager>
       <thead><tr>
         <th onclick="doSort('side')"   id="h-side">Side &#9660;</th>
         <th onclick="doSort('entry')"  id="h-entry" class="sorted">Date &#9660;</th>
@@ -623,7 +630,10 @@ ${modalJS()}
 ${clearCacheJS()}
 var TRADES = JSON.parse(document.getElementById('trades-data').textContent);
 var filtered = TRADES.slice();
-var sortCol = 'entry', sortDir = -1, pg = 1, pp = 10;
+var sortCol = 'entry', sortDir = -1, pg = 1, pp = 5, pgTotal = 1;
+var BT_RUN_KEY = '${runKey}', BT_TRADES_URL = '/ema_rsi_st-backtest/trades';
+var BT_QOPTS = { searchFields: ['reason'], winIncludesZero: true };
+${tradesPagerClientJS()}
 
 function fmt(n){ return n!=null ? Number(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014'; }
 var OPT_SIM = ${s.optionSim ? "true" : "false"};
@@ -657,6 +667,7 @@ function doFilter(){
 
 function doSort(col){
   if(sortCol===col){ sortDir*=-1; } else { sortCol=col; sortDir=-1; }
+  pg=1;
   document.querySelectorAll('thead th').forEach(function(th){
     th.classList.remove('sorted');
     // restore original label (strip old arrow)
@@ -680,10 +691,19 @@ function doSort2(){
   render();
 }
 
+// The table page comes from the server (filter → sort → slice there, over the
+// full trade list); the client-side filtered[] only feeds Day P&L / Analytics / Copy.
 function render(){
-  var start=(pg-1)*pp, slice=filtered.slice(start,start+pp);
+  btFetchTrades(BT_TRADES_URL, BT_RUN_KEY, {
+    page: pg, pageSize: btPageSizeParam(pp), sort: sortCol, dir: sortDir===1?'asc':'desc',
+    search: document.getElementById('fSearch').value, side: document.getElementById('fSide').value, result: document.getElementById('fResult').value
+  }, TRADES, BT_QOPTS, renderRows);
+}
+function renderRows(r){
+  pg=r.page; pgTotal=r.pages;
+  var slice=r.rows;
   var tbody=document.getElementById('tbody');
-  document.getElementById('cntLabel').textContent=filtered.length+' of '+TRADES.length+' trades';
+  document.getElementById('cntLabel').textContent=btRangeLabel(r);
   if(slice.length===0){
     tbody.innerHTML='<tr><td colspan="10" style="text-align:center;padding:20px;color:var(--muted-1,#8ba1c2);">No trades match filters.</td></tr>';
     document.getElementById('pagBar').innerHTML='';
@@ -757,7 +777,7 @@ function moveTip(e){
 }
 
 function renderPag(){
-  var total=Math.ceil(filtered.length/pp);
+  var total=pgTotal;
   var bar=document.getElementById('pagBar');
   if(total<=1){ bar.innerHTML=''; return; }
   var h='<button onclick="goPg('+(pg-1)+')" '+(pg===1?'disabled':'')+'>\u2190 Prev</button>';
@@ -769,7 +789,7 @@ function renderPag(){
 }
 
 function goPg(p){
-  var total=Math.ceil(filtered.length/pp);
+  var total=pgTotal;
   pg=Math.max(1,Math.min(total,p));
   render();
   window.scrollTo({top:0,behavior:'smooth'});
@@ -779,17 +799,17 @@ function doReset(){
   document.getElementById('fSearch').value='';
   document.getElementById('fSide').value='';
   document.getElementById('fResult').value='';
-  document.getElementById('fPP').value='10';
+  document.getElementById('fPP').value='5';
   document.querySelectorAll('thead th').forEach(function(th){ th.classList.remove('sorted'); });
   var h=document.getElementById('h-entry');
   if(h) h.classList.add('sorted');
-  sortCol='entry'; sortDir=-1; pp=10; pg=1;
+  sortCol='entry'; sortDir=-1; pp=5; pg=1;
   filtered=TRADES.slice();
   doSort2();
 }
 
 // ── Day View ──
-var dwPage = 1, dwPageSize = 10;
+var dwPage = 1, dwPageSize = 5;
 function buildDayView(){
   var dayMap={};
   TRADES.forEach(function(t){

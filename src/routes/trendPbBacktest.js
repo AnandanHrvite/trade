@@ -39,7 +39,7 @@ const vixFilter = require("../services/vixFilter");
 const { buildSidebar, sidebarCSS, faviconLink } = require("../utils/sharedNav");
 const sharedSocketState = require("../utils/sharedSocketState");
 const { getCharges } = require("../utils/charges");
-const { renderBacktestResults, computeBacktestStats } = require("../utils/backtestUI");
+const { renderBacktestResults, computeBacktestStats, backtestTradesHandler } = require("../utils/backtestUI");
 const { walkForward } = require("../utils/walkForward");
 const { saveResult } = require("../utils/resultStore");
 const backtestJobs = require("../utils/backtestJobManager");
@@ -315,6 +315,9 @@ async function runTrendPbBacktest(allCandles, { baseline = false, vixCandles = [
 }
 
 // ── Routes ──────────────────────────────────────────────────────────────────
+// One filtered/sorted page of a rendered run's trade table (see backtestUI.js).
+router.get("/trades", backtestTradesHandler);
+
 router.get("/status", (req, res) => {
   const job = backtestJobs.getJob(req.query.jobId);
   if (!job) return res.json({ status: "not_found" });

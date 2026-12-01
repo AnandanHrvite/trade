@@ -93,6 +93,153 @@ function computeBacktestStats(trades) {
 
 // ── Page renderer ───────────────────────────────────────────────────────────
 
+// ── Server-side trade table ─────────────────────────────────────────────────
+// A results page registers its full trade list here and gets a runKey back; the
+// table then asks `<endpoint>/trades?runKey=…` for one filtered + sorted page
+// instead of slicing the embedded array in the browser. The registry is a small
+// in-memory LRU (the trade arrays are already held by the job store). After a
+// restart the key is gone → the endpoint answers 404 and the page falls back to
+// the embedded array (the same query function runs on both sides).
+const crypto = require("crypto");
+const _TRADE_RUNS = new Map();                 // runKey → { trades, opts, at }
+const _TRADE_RUN_KEYS = new WeakMap();         // trades array → runKey (page refresh reuses it)
+const TRADE_RUNS_MAX = 40;
+const TRADE_RUN_TTL_MS = 12 * 60 * 60 * 1000;
+const _RUN_KEY_RE = /^[a-f0-9]{24}$/;
+
+/**
+ * Filter → sort → slice one page of trades. Plain ES5 and self-contained: its
+ * source is also embedded in the page (tradesPagerClientJS) as the offline
+ * fallback, so server and browser page identically. UI listing only — no
+ * strategy logic.
+ *   q:    { page, pageSize (5|10|25|100, 0/'all' = all), sort, dir ('asc'|'desc'), search, side, result ('win'|'loss') }
+ *   opts: { searchFields: ['reason'], winIncludesZero: false, defaultSort: 'entry', defaultDir: 'desc' }
+ */
+function btQueryTrades(trades, q, opts) {
+  trades = trades || []; q = q || {}; opts = opts || {};
+  var search = String(q.search == null ? '' : q.search).toLowerCase().trim();
+  var side = q.side ? String(q.side) : '';
+  var result = (q.result === 'win' || q.result === 'loss') ? q.result : '';
+  var fields = (opts.searchFields && opts.searchFields.length) ? opts.searchFields : ['reason'];
+  var winZero = !!opts.winIncludesZero;
+  var rows = [];
+  for (var i = 0; i < trades.length; i++) {
+    var t = trades[i];
+    if (!t) continue;
+    if (side && t.side !== side) continue;
+    var p = t.pnl;
+    if (result === 'win' && (p == null || (winZero ? p < 0 : p <= 0))) continue;
+    if (result === 'loss' && (p == null || p >= 0)) continue;
+    if (search) {
+      var hay = '';
+      for (var f = 0; f < fields.length; f++) { var v = t[fields[f]]; hay += ' ' + (v == null ? '' : String(v)); }
+      if (hay.toLowerCase().indexOf(search) < 0) continue;
+    }
+    rows.push(t);
+  }
+  var col = /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(String(q.sort || '')) ? String(q.sort) : (opts.defaultSort || 'entry');
+  var dir = q.dir === 'asc' ? 1 : q.dir === 'desc' ? -1 : (opts.defaultDir === 'asc' ? 1 : -1);
+  // Dates sort on the unix timestamps the engines stamp, never the DD/MM string.
+  var key = col === 'entry' ? 'entryTs' : col === 'exit' ? 'exitTs' : col;
+  var own = Object.prototype.hasOwnProperty;
+  rows.sort(function (a, b) {
+    var av = own.call(a, key) ? a[key] : null, bv = own.call(b, key) ? b[key] : null;
+    var an = av == null || (typeof av === 'number' && isNaN(av)), bn = bv == null || (typeof bv === 'number' && isNaN(bv));
+    if (an && bn) return 0;
+    if (an) return 1;               // blanks last, either direction
+    if (bn) return -1;
+    if (typeof av === 'string' || typeof bv === 'string') { av = String(av); bv = String(bv); return av < bv ? -dir : av > bv ? dir : 0; }
+    return (av - bv) * dir;
+  });
+  var total = rows.length;
+  var ps = q.pageSize;
+  var size = parseInt(ps, 10);
+  var all = String(ps).toLowerCase() === 'all' || size === 0 || size >= 9999;
+  if (!all && [5, 10, 25, 100].indexOf(size) < 0) size = 5;
+  var pages = all ? 1 : Math.max(1, Math.ceil(total / size));
+  var page = parseInt(q.page, 10);
+  if (!(page >= 1)) page = 1;
+  if (page > pages) page = pages;
+  var start = all ? 0 : (page - 1) * size;
+  var slice = all ? rows : rows.slice(start, start + size);
+  return {
+    rows: slice, total: total, grandTotal: trades.length, page: page, pages: pages,
+    pageSize: all ? 0 : size, from: total ? start + 1 : 0, to: start + slice.length,
+    sort: col, dir: dir === 1 ? 'asc' : 'desc',
+  };
+}
+
+/** Keep `trades` queryable by the /trades endpoint; returns its runKey. */
+function registerTradesRun(trades, opts) {
+  const list = Array.isArray(trades) ? trades : [];
+  const now = Date.now();
+  for (const [k, v] of _TRADE_RUNS) if (now - v.at > TRADE_RUN_TTL_MS) _TRADE_RUNS.delete(k);
+  let key = _TRADE_RUN_KEYS.get(list);
+  if (!key || !_TRADE_RUNS.has(key)) {
+    key = crypto.randomBytes(12).toString("hex");
+    _TRADE_RUN_KEYS.set(list, key);
+  }
+  _TRADE_RUNS.delete(key);   // re-insert = most recent
+  _TRADE_RUNS.set(key, { trades: list, opts: opts || {}, at: now });
+  while (_TRADE_RUNS.size > TRADE_RUNS_MAX) _TRADE_RUNS.delete(_TRADE_RUNS.keys().next().value);
+  return key;
+}
+
+/**
+ * GET <backtest route>/trades?runKey=&page=&pageSize=&sort=&dir=&search=&side=&result=
+ * → { ok, rows, total, grandTotal, page, pages, pageSize, from, to, sort, dir }
+ * Mounted by every backtest router (`router.get("/trades", backtestTradesHandler)`).
+ */
+function backtestTradesHandler(req, res) {
+  const key = String((req.query && req.query.runKey) || "");
+  const run = _RUN_KEY_RE.test(key) ? _TRADE_RUNS.get(key) : null;
+  res.set("Cache-Control", "no-store");
+  if (!run || Date.now() - run.at > TRADE_RUN_TTL_MS) {
+    if (run) _TRADE_RUNS.delete(key);
+    return res.status(404).json({ ok: false, error: "Backtest run not found (expired or server restarted) — re-run the backtest." });
+  }
+  _TRADE_RUNS.delete(key); run.at = Date.now(); _TRADE_RUNS.set(key, run);   // LRU touch
+  try {
+    res.json(Object.assign({ ok: true }, btQueryTrades(run.trades, req.query, run.opts)));
+  } catch (err) {
+    console.error("[backtestUI] /trades query failed:", err.message);
+    res.status(500).json({ ok: false, error: "Trade query failed" });
+  }
+}
+
+/**
+ * Client half (plain ES5, embed inside a <script>): btQueryTrades (offline
+ * fallback), btFetchTrades(url, runKey, q, localTrades, opts, cb) which asks the
+ * server for one page and falls back to the embedded array on any failure, plus
+ * small label/page-size helpers. Stale responses (a newer request already sent)
+ * are dropped, so typing in the search box never paints an older page.
+ */
+function tradesPagerClientJS() {
+  return `
+${btQueryTrades.toString()}
+var _btReqSeq = 0, _btServerOff = false;
+function btPageSizeParam(v){ v=parseInt(v,10); return (!v||v>=9999)?'all':v; }
+function btRangeLabel(r){
+  var s=(r.total?(r.from+'\\u2013'+r.to):'0')+' of '+r.total+' trades';
+  if(r.grandTotal!=null && r.total!==r.grandTotal) s+=' (filtered from '+r.grandTotal+')';
+  return s;
+}
+function btFetchTrades(url, runKey, q, localTrades, opts, cb){
+  var seq=++_btReqSeq;
+  function local(){ if(seq!==_btReqSeq) return; var r=btQueryTrades(localTrades,q,opts); r.source='local'; cb(r); }
+  if(_btServerOff || !url || !runKey || typeof fetch!=='function') return local();
+  var qs='runKey='+encodeURIComponent(runKey);
+  ['page','pageSize','sort','dir','search','side','result'].forEach(function(k){ if(q[k]!=null && q[k]!=='') qs+='&'+k+'='+encodeURIComponent(q[k]); });
+  var h={'Accept':'application/json'};
+  try{ var sec=sessionStorage.getItem('__api_secret'); if(sec) h['x-api-secret']=sec; }catch(e){}
+  fetch(url+(url.indexOf('?')<0?'?':'&')+qs,{headers:h,credentials:'same-origin'})
+    .then(function(res){ if(res.status===404||res.status===403) _btServerOff=true; if(!res.ok) throw new Error('HTTP '+res.status); return res.json(); })
+    .then(function(d){ if(seq!==_btReqSeq) return; if(!d||!d.ok||!d.rows) throw new Error('bad response'); d.source='server'; cb(d); })
+    .catch(function(){ local(); });
+}
+`;
+}
+
 function renderBacktestResults(opts) {
   const {
     mode = "ORB",
@@ -118,6 +265,10 @@ function renderBacktestResults(opts) {
 
   // Embed trades safely
   const tradesJSON = JSON.stringify(trades).replace(/<\/script>/gi, "<\\/script>");
+  // The table pages from the server (<endpoint>/trades); the embedded array
+  // stays for Day P&L / Analytics / Copy / AI export and as the offline fallback.
+  const runKey = registerTradesRun(trades, { searchFields: ["reason"], winIncludesZero: false });
+  const tradesUrl = String(endpoint).replace(/\/run$/, "") + "/trades";
 
   // Build extra trade columns header + cell JS
   const extraTHs = extraTradeColumns.map(c => `<th>${c.label}</th>`).join("");
@@ -371,7 +522,7 @@ ${extraStats.length ? `<div class="stat-grid">${extraStats.map(e => `<div class=
   <input id="fSearch" placeholder="Search reason…" oninput="doFilter()" style="width:150px;"/>
   <select id="fSide" onchange="doFilter()"><option value="">All Sides</option><option value="CE">CE only</option><option value="PE">PE only</option></select>
   <select id="fResult" onchange="doFilter()"><option value="">All Results</option><option value="win">Wins only</option><option value="loss">Losses only</option></select>
-  <select id="fPP" onchange="doFilter()"><option value="5">5/page</option><option value="10" selected>10/page</option><option value="25">25/page</option><option value="9999">All</option></select>
+  <select id="fPP" onchange="doFilter()"><option value="5" selected>5/page</option><option value="10">10/page</option><option value="25">25/page</option><option value="100">100/page</option><option value="9999">All</option></select>
   <span class="tbar-count" id="cntLabel"></span>
   <button class="copy-btn" onclick="copyTradeLog(this)" style="margin-left:auto;">📋 Copy Trade Log</button>
   ${aiExportButton()}
@@ -380,7 +531,7 @@ ${extraStats.length ? `<div class="stat-grid">${extraStats.map(e => `<div class=
 
 <!-- Table -->
 <div class="tw${mobileCards ? " bt-cards" : ""}">
-  <table>
+  <table data-own-pager>
     <thead><tr>
       <th onclick="doSort('side')" id="h-side">Side ▼</th>
       <th onclick="doSort('entry')" id="h-entry" class="sorted">Date ▼</th>
@@ -426,7 +577,10 @@ var MODE_LABEL = '${mode}';
 
 var TRADES = JSON.parse(document.getElementById('trades-data').textContent);
 var filtered = TRADES.slice();
-var sortCol = 'entry', sortDir = -1, pg = 1, pp = 10;
+var sortCol = 'entry', sortDir = -1, pg = 1, pp = 5, pgTotal = 1;
+var BT_RUN_KEY = '${runKey}', BT_TRADES_URL = ${JSON.stringify(tradesUrl).replace(/</g, "\\u003c")};
+var BT_QOPTS = { searchFields: ['reason'], winIncludesZero: false };
+${tradesPagerClientJS()}
 
 function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function fmt(n){ return n!=null ? Number(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—'; }
@@ -514,6 +668,7 @@ function doFilter(){
 }
 function doSort(col){
   if(sortCol===col){ sortDir*=-1; } else { sortCol=col; sortDir=-1; }
+  pg=1;
   document.querySelectorAll('thead th').forEach(function(th){ th.classList.remove('sorted'); th.innerHTML=th.innerHTML.replace(/ [▼▲]$/,''); });
   var h=document.getElementById('h-'+col);
   if(h){ h.classList.add('sorted'); h.innerHTML=h.innerHTML.replace(/ [▼▲]$/,'')+(sortDir===-1?' ▼':' ▲'); }
@@ -531,10 +686,19 @@ function doSort2(){
   render();
 }
 
+// The table page comes from the server (filter → sort → slice there); the
+// client-side \`filtered\` above only feeds Day P&L / Analytics / Copy.
 function render(){
-  var start=(pg-1)*pp, slice=filtered.slice(start,start+pp);
+  btFetchTrades(BT_TRADES_URL, BT_RUN_KEY, {
+    page: pg, pageSize: btPageSizeParam(pp), sort: sortCol, dir: sortDir===1?'asc':'desc',
+    search: document.getElementById('fSearch').value, side: document.getElementById('fSide').value, result: document.getElementById('fResult').value
+  }, TRADES, BT_QOPTS, renderRows);
+}
+function renderRows(r){
+  pg=r.page; pgTotal=r.pages;
+  var slice=r.rows;
   var tbody=document.getElementById('tbody');
-  document.getElementById('cntLabel').textContent=filtered.length+' of '+TRADES.length+' trades';
+  document.getElementById('cntLabel').textContent=btRangeLabel(r);
   if(slice.length===0){
     tbody.innerHTML='<tr><td colspan="'+(11+EXTRA_COLS.length)+'" style="text-align:center;padding:20px;color:var(--muted-1,#8ba1c2);">No trades match filters.</td></tr>';
     document.getElementById('pagBar').innerHTML='';
@@ -593,7 +757,7 @@ window.addEventListener('scroll',hideTip,true);
 window.addEventListener('blur',hideTip);
 function moveTip(e){ var tip=document.getElementById('tooltip'); var x=e.clientX+14, y=e.clientY+14; if(x+360>window.innerWidth) x=e.clientX-360; if(y+80>window.innerHeight) y=e.clientY-60; tip.style.left=x+'px'; tip.style.top=y+'px'; }
 function renderPag(){
-  var total=Math.ceil(filtered.length/pp);
+  var total=pgTotal;
   var bar=document.getElementById('pagBar');
   if(total<=1){ bar.innerHTML=''; return; }
   var h='<button onclick="goPg('+(pg-1)+')" '+(pg===1?'disabled':'')+'>← Prev</button>';
@@ -603,12 +767,12 @@ function renderPag(){
   h+='<button onclick="goPg('+(pg+1)+')" '+(pg===total?'disabled':'')+'>Next →</button>';
   bar.innerHTML=h;
 }
-function goPg(p){ var total=Math.ceil(filtered.length/pp); pg=Math.max(1,Math.min(total,p)); render(); window.scrollTo({top:0,behavior:'smooth'}); }
+function goPg(p){ var total=pgTotal; pg=Math.max(1,Math.min(total,p)); render(); window.scrollTo({top:0,behavior:'smooth'}); }
 function doReset(){
-  document.getElementById('fSearch').value=''; document.getElementById('fSide').value=''; document.getElementById('fResult').value=''; document.getElementById('fPP').value='10';
+  document.getElementById('fSearch').value=''; document.getElementById('fSide').value=''; document.getElementById('fResult').value=''; document.getElementById('fPP').value='5';
   document.querySelectorAll('thead th').forEach(function(th){ th.classList.remove('sorted'); });
   var h=document.getElementById('h-entry'); if(h) h.classList.add('sorted');
-  sortCol='entry'; sortDir=-1; pp=10; pg=1;
+  sortCol='entry'; sortDir=-1; pp=5; pg=1;
   filtered=TRADES.slice(); doSort2();
 }
 
@@ -780,4 +944,4 @@ function engineResultView({ result, rows, mode, accent, strategyName, endpoint, 
   };
 }
 
-module.exports = { computeBacktestStats, renderBacktestResults, engineResultView };
+module.exports = { computeBacktestStats, renderBacktestResults, engineResultView, registerTradesRun, backtestTradesHandler, btQueryTrades, tradesPagerClientJS };

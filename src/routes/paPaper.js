@@ -2033,14 +2033,14 @@ ${state.sessionTrades.length > 0 ? `
       <option value="">All</option><option value="win">Wins</option><option value="loss">Losses</option>
     </select>
     <select id="spPerPage" onchange="spFilter()" style="background:#0d1320;border:1px solid #1a2236;color:#c8d8f0;padding:4px 8px;border-radius:6px;font-size:0.73rem;">
-      <option value="5">5/page</option><option value="10" selected>10/page</option><option value="25">25/page</option><option value="999999">All</option>
+      <option value="5" selected>5/page</option><option value="10">10/page</option><option value="25">25/page</option><option value="100">100/page</option><option value="999999">All</option>
     </select>
     <span id="spCount" style="font-size:0.72rem;color:var(--muted-1,#8ba1c2);"></span>
     <button class="copy-btn" onclick="copyTradeLog(this)" style="margin-left:auto;">📋 Copy Trade Log</button>
     <a class="copy-btn" href="${ROUTE}/download/trades.jsonl?format=ai" title="Download the full paper-trade log as an AI-friendly Markdown report (summary + field legend + table)" style="margin-left:8px;text-decoration:none;">🤖 AI export</a>
   </div>
   <div style="border:1px solid #1a2236;border-radius:12px;overflow:hidden;overflow-x:auto;">
-    <table style="width:100%;border-collapse:collapse;">
+    <table data-own-pager style="width:100%;border-collapse:collapse;">
       <thead><tr style="background:#0a0f1c;">
         <th onclick="spSort('side')" style="padding:9px 12px;text-align:left;font-size:0.6rem;text-transform:uppercase;letter-spacing:1px;color:var(--muted-1,#8ba1c2);cursor:pointer;">Side</th>
         <th onclick="spSort('entry')" style="padding:9px 12px;text-align:left;font-size:0.6rem;text-transform:uppercase;letter-spacing:1px;color:var(--muted-1,#8ba1c2);cursor:pointer;">Date</th>
@@ -2201,7 +2201,7 @@ async function spManualEntry(side) {
 
 // ── Trades table with filtering, sorting, pagination, detail modal ──────
 var SP_ALL = ${tradesJSON};
-var spFiltered = [...SP_ALL], spSortCol = 'entry', spSortDir = -1, spPage = 1, spPP = 10;
+var spFiltered = [...SP_ALL], spSortCol = 'entry', spSortDir = -1, spPage = 1, spPP = 5;
 
 function spFilter() {
   var sideEl = document.getElementById('spSide');

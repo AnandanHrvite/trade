@@ -71,6 +71,25 @@ app.use((req, res, next) => {
   next();
 });
 
+// ── Shared table pager ──────────────────────────────────────────────────────
+// Every HTML page gets the same table controls: 5/10/25/100/All pages (default
+// 5), header sort and a row filter (src/utils/tablePager.client.js). Injected
+// here for the same reason as the right-click guard above — there is no shared
+// layout. Pages that page a table themselves mark it `data-own-pager`; pages
+// that already include the script (pnlHistory, paper history) are left alone.
+const { tableEnhancerCSS, tableEnhancerJS } = require("./utils/sharedNav");
+app.use((req, res, next) => {
+  const send = res.send.bind(res);
+  res.send = (body) => {
+    if (typeof body !== "string" || !/^\s*<(!doctype html|html)\b/i.test(body)) return send(body);
+    if (body.includes("__enhLoaded")) return send(body);
+    const tag = `<style>${tableEnhancerCSS()}</style><script>${tableEnhancerJS()}</script>`;
+    const i = body.lastIndexOf("</body>");
+    return send(i === -1 ? body + tag : body.slice(0, i) + tag + body.slice(i));
+  };
+  next();
+});
+
 // ── Vendored front-end libraries ────────────────────────────────────────────
 // Self-host the Lightweight Charts library (used by every strategy's chart)
 // instead of pulling it from unpkg.com at page load. A CDN outage / blocked
@@ -1090,6 +1109,7 @@ const OPEN_PATHS = [
   "/backtest/status",
   "/backtest/idle",
   "/backtest/options.json",
+  "/backtest/trades",          // one page of a rendered run's trades table — read-only
   "/edge-analytics",
   "/advisor",             // settings advisor — read-only, suggests but never writes
   "/advisor/data",
@@ -1201,6 +1221,9 @@ for (const p of require("./config/pairs").runnable()) {
   for (const sub of ["status", "status/data", "status/chart-data", "history", "debug", "client.js", "simulate"]) OPEN_PATHS.push(`${p.paperPath}/${sub}`);
   OPEN_PREFIXES.push(`${p.paperPath}/view/`, `${p.paperPath}/download/`);
 }
+// A backtest results page asks its own route for each page of its trades table
+// (backtestUI backtestTradesHandler) — read-only, like the page that rendered it.
+const OPEN_BACKTEST_TRADES_RE = /^\/[a-z0-9_]+(?:-[a-z0-9_]+)*-backtest\/trades$/;
 const OPEN_PAPER_CTRL_RE = /^\/[a-z0-9_]+(?:-[a-z0-9_]+)*-paper\/(?:start|stop)$/;
 
 app.use((req, res, next) => {
@@ -1215,6 +1238,7 @@ app.use((req, res, next) => {
   const isOpen = OPEN_PATHS.includes(req.path)
     || (isReadMethod && OPEN_PREFIXES.some(p => req.path.startsWith(p)))
     || (isReadMethod && OPEN_STATUS_RE.test(req.path))
+    || (isReadMethod && OPEN_BACKTEST_TRADES_RE.test(req.path))
     || OPEN_PAPER_CTRL_RE.test(req.path);
   if (isOpen) return next();
   const token = req.headers["x-api-secret"] || req.query.secret;

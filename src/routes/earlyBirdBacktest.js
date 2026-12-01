@@ -106,7 +106,7 @@ const os   = require("os");
 
 const express = require("express");
 const router  = express.Router();
-const { engineResultView } = require("../utils/backtestUI");
+const { engineResultView, registerTradesRun, backtestTradesHandler, tradesPagerClientJS } = require("../utils/backtestUI");
 
 const earlyBird = require("../strategies/early_bird");
 const fyers     = require("../config/fyers");
@@ -1923,10 +1923,10 @@ function tradeToolbarHTML(trades) {
     <option value="loss">Losses only</option>
   </select>
   <select id="ebPP" onchange="ebFilter()" aria-label="Rows per page">
-    <option value="5">5/page</option>
-    <option value="10" selected>10/page</option>
+    <option value="5" selected>5/page</option>
+    <option value="10">10/page</option>
     <option value="25">25/page</option>
-    <option value="50">50/page</option>
+    <option value="100">100/page</option>
     <option value="999999">All</option>
   </select>
   <span class="tbar-count" id="ebCount"></span>
@@ -1959,7 +1959,7 @@ function tradeToolbarHTML(trades) {
   <p class="sub" style="margin:8px 0 0;">Analytics follow the filters above — narrow the log and every panel recomputes over that subset.</p>
 </div>
 
-<div class="tbl-scroll"><table id="ebTable">
+<div class="tbl-scroll"><table id="ebTable" data-own-pager>
 <thead><tr>
 <th class="sortable" onclick="ebSort('symbol')"     id="ebh-symbol">Symbol<span class="arw"></span></th>
 <th class="sortable" onclick="ebSort('side')"       id="ebh-side">Side<span class="arw"></span></th>
@@ -1993,11 +1993,16 @@ ${trades.length.toLocaleString()} trades.</div>` : ""}`;
  * and every analytics panel is a count, a sum or a bucket over t.pnl / t.held /
  * t.exitType / t.symbol as the engine already wrote them.
  */
-function tradeToolbarJS() {
+function tradeToolbarJS(runKey) {
   return `
 var TRADES = JSON.parse(document.getElementById('eb-trades-data').textContent);
 var ebFiltered = TRADES.slice();
-var ebSortCol = 'entry', ebSortDir = 1, ebPage = 1, ebPP = 10;
+var ebSortCol = 'entry', ebSortDir = 1, ebPage = 1, ebPP = 5, ebPages = 1;
+// The log table pages from the server over the FULL trade list (the embed above
+// is capped); ebFiltered stays client-side for Day P&L / Analytics / Copy.
+var EB_RUN_KEY = '${runKey || ""}', EB_TRADES_URL = '${ENDPOINT}/trades';
+var EB_QOPTS = { searchFields: ['symbol','reason','exitType','entryReason'], winIncludesZero: false, defaultDir: 'asc' };
+${tradesPagerClientJS()}
 
 function ebMoney(v){
   if(v===null||v===undefined||!isFinite(v)) return '\\u2014';
@@ -2015,7 +2020,7 @@ function ebFilter(){
   var q=(document.getElementById('ebSearch').value||'').toLowerCase();
   var side=document.getElementById('ebSide').value;
   var res=document.getElementById('ebResult').value;
-  ebPP=parseInt(document.getElementById('ebPP').value,10)||10;
+  ebPP=parseInt(document.getElementById('ebPP').value,10)||5;
   ebPage=1;
   ebFiltered=TRADES.filter(function(t){
     if(side && t.side!==side) return false;
@@ -2032,6 +2037,7 @@ function ebFilter(){
 
 function ebSort(col){
   if(ebSortCol===col){ ebSortDir*=-1; } else { ebSortCol=col; ebSortDir=1; }
+  ebPage=1;
   // The arrow lives in its own <span class="arw">, so the header LABEL is never
   // rewritten — repeated clicks cannot stack arrows onto the text.
   var arws=document.querySelectorAll('#ebTable th .arw');
@@ -2059,11 +2065,16 @@ function ebApplySort(){
 }
 
 function ebRender(){
+  btFetchTrades(EB_TRADES_URL, EB_RUN_KEY, {
+    page: ebPage, pageSize: btPageSizeParam(ebPP), sort: ebSortCol, dir: ebSortDir===1?'asc':'desc',
+    search: document.getElementById('ebSearch').value||'', side: document.getElementById('ebSide').value, result: document.getElementById('ebResult').value
+  }, TRADES, EB_QOPTS, ebRenderRows);
+}
+function ebRenderRows(r){
+  ebPage=r.page; ebPages=r.pages;
   var tb=document.getElementById('ebBody');
-  var total=ebFiltered.length;
-  document.getElementById('ebCount').textContent=total+' of '+TRADES.length+' trades';
-  var start=(ebPage-1)*ebPP;
-  var slice=ebFiltered.slice(start,start+ebPP);
+  document.getElementById('ebCount').textContent=btRangeLabel(r);
+  var slice=r.rows;
   if(!slice.length){
     tb.innerHTML='<tr><td colspan="17" class="m" style="text-align:center;padding:18px;">No trades match these filters.</td></tr>';
     document.getElementById('ebPag').innerHTML='';
@@ -2103,7 +2114,7 @@ function ebRender(){
 
 function ebRenderPag(){
   var bar=document.getElementById('ebPag');
-  var pages=Math.max(1,Math.ceil(ebFiltered.length/ebPP));
+  var pages=ebPages;
   if(pages<=1){ bar.innerHTML=''; return; }
   var h='<button type="button" onclick="ebGoPage('+(ebPage-1)+')"'+(ebPage===1?' disabled':'')+'>\\u2190 Prev</button>';
   h+='<span class="pag-info">Page '+ebPage+' of '+pages+'</span>';
@@ -2114,7 +2125,7 @@ function ebRenderPag(){
 }
 
 function ebGoPage(p){
-  var pages=Math.max(1,Math.ceil(ebFiltered.length/ebPP));
+  var pages=ebPages;
   ebPage=Math.max(1,Math.min(pages,p));
   ebRender();
 }
@@ -2123,10 +2134,10 @@ function ebReset(){
   document.getElementById('ebSearch').value='';
   document.getElementById('ebSide').value='';
   document.getElementById('ebResult').value='';
-  document.getElementById('ebPP').value='10';
+  document.getElementById('ebPP').value='5';
   var arws=document.querySelectorAll('#ebTable th .arw');
   for(var i=0;i<arws.length;i++) arws[i].textContent='';
-  ebSortCol='entry'; ebSortDir=1; ebPP=10; ebPage=1;
+  ebSortCol='entry'; ebSortDir=1; ebPP=5; ebPage=1;
   ebFiltered=TRADES.slice();
   ebApplySort();
 }
@@ -2568,7 +2579,7 @@ ${aiExportScriptTag({
   unit: "₹",
   fullCount: result.trades.length,
 })}
-<script>${tradeToolbarJS()}
+<script>${tradeToolbarJS(registerTradesRun(result.trades, { searchFields: ["symbol", "reason", "exitType", "entryReason"], winIncludesZero: false, defaultDir: "asc" }))}
 ${RERUN_JS}</script>`
     : `<script>${RERUN_JS}</script>`;
 
@@ -2598,6 +2609,9 @@ function toCsv(headers, rows) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Routes
 // ─────────────────────────────────────────────────────────────────────────────
+
+// One filtered/sorted page of a rendered run's trade log (see backtestUI.js).
+router.get("/trades", backtestTradesHandler);
 
 router.get("/status", (req, res) => {
   const job = backtestJobs.getJob(req.query.jobId);

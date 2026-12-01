@@ -14,6 +14,8 @@
  *
  * Server-side pagination: the per-strategy `/download/daily-files` endpoint
  * accepts `?page=&pageSize=` and returns one slice via dailyFilesPaginate().
+ * The session cards are paged/filtered/sorted on the server too, through
+ * /consolidation/data?table=history (historySessionsPage below).
  */
 
 const {
@@ -103,6 +105,9 @@ function historyLightCSS() {
     :root[data-theme="light"] .sc-label{color:#4b5769!important;}
     :root[data-theme="light"] .sc-val{color:#1e293b!important;}
     :root[data-theme="light"] .sc-sub{color:#5c6b7f!important;}
+    :root[data-theme="light"] .hs-bar select,:root[data-theme="light"] .hs-bar input,:root[data-theme="light"] .hs-pager select,:root[data-theme="light"] #dfPageSize,:root[data-theme="light"] #dwPageSize{background:#f8fafc!important;border-color:#e0e4ea!important;color:#334155!important;}
+    :root[data-theme="light"] .hs-pager,:root[data-theme="light"] .hs-pager label{color:#4b5769!important;}
+    :root[data-theme="light"] .hs-empty{background:#fff!important;border-color:#e0e4ea!important;color:#5c6b7f!important;}
     :root[data-theme="light"] .reset-btn{background:rgba(239,68,68,0.08)!important;color:#b91c1c!important;border-color:rgba(239,68,68,0.3)!important;}`;
 }
 
@@ -159,6 +164,16 @@ function historyCSS() {
     .tbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#07111f;border:0.5px solid #0e1e36;border-radius:8px;margin-bottom:10px;flex-wrap:wrap;}
     .tbar-label{font-size:0.6rem;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted-2,#6d85a8);font-weight:700;font-family:'IBM Plex Mono',monospace;}
     .tbar-count{font-size:0.68rem;color:var(--muted-1,#8ba1c2);}
+    .hs-bar select,.hs-bar input{background:#0d1320;border:1px solid #1a2236;color:#c8d8f0;padding:4px 8px;border-radius:6px;font-size:0.7rem;font-family:'IBM Plex Mono',monospace;outline:none;min-height:30px;max-width:100%;}
+    .hs-bar input[type=search]{flex:1 1 160px;min-width:0;}
+    .hs-bar select:focus,.hs-bar input:focus{border-color:#3b82f6;}
+    .hs-pager{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0 18px;font-family:'IBM Plex Mono',monospace;font-size:0.66rem;color:var(--muted-1,#8ba1c2);}
+    .hs-pager label{font-size:0.55rem;text-transform:uppercase;letter-spacing:1px;color:var(--muted-2,#6d85a8);}
+    .hs-pager select{background:#04090f;border:0.5px solid #0e1e36;color:#e0eaf8;padding:3px 6px;border-radius:5px;font-family:inherit;font-size:0.66rem;outline:none;cursor:pointer;}
+    .hs-pager .copy-btn{padding:3px 8px;min-width:30px;}
+    .hs-pager .copy-btn:disabled,#dfPager .copy-btn:disabled,#dwPager .copy-btn:disabled{opacity:0.35;cursor:not-allowed;}
+    #hsList{transition:opacity 0.12s;}
+    .hs-empty{padding:18px;text-align:center;font-size:0.8rem;color:var(--muted-1,#8ba1c2);background:#07111f;border:0.5px solid #0e1e36;border-radius:12px;margin-bottom:12px;}
     @media print {
       .sidebar, .hamburger, .sidebar-overlay, .top-bar, .export-btn, .reset-btn, .copy-btn, .dw-toggle, .ana-panel, #dayWiseWrap, .tbar { display: none !important; }
       .main-content { margin-left: 0 !important; }
@@ -177,6 +192,11 @@ function historyCSS() {
       .stat-grid{grid-template-columns:1fr 1fr;}
       .top-bar-right{gap:4px;}
       .export-btn,.reset-btn{padding:4px 8px;font-size:0.62rem;}
+      .hs-bar select,.hs-bar input,.hs-bar .dw-toggle,.hs-pager select,#dfPageSize,#dwPageSize{min-height:44px;font-size:0.8rem;}
+      .hs-bar select{flex:1 1 120px;}
+      .hs-bar input[type=date]{flex:1 1 140px;}
+      .hs-bar input[type=search]{flex:1 1 100%;}
+      .hs-pager .copy-btn,#dfPager .copy-btn,#dwPager .copy-btn{min-width:44px;min-height:44px;font-size:0.9rem;}
     }`;
 }
 
@@ -190,13 +210,13 @@ function dailyFilesSectionHTML() {
         <button class="dw-toggle" onclick="toggleDailyFiles()" id="dailyFilesToggle" style="margin-left:auto;">Show</button>
       </div>
       <div id="dailyFilesBody" style="overflow-x:auto;display:none;">
-        <table id="dailyFilesTbl" class="tbl" style="width:100%;"><thead><tr>
+        <table id="dailyFilesTbl" class="tbl" data-own-pager style="width:100%;"><thead><tr>
           <th>Date (IST)</th><th>Skip JSONL</th><th>Trade JSONL</th><th>Actions</th>
         </tr></thead><tbody id="dailyFilesRows"><tr><td colspan="4" style="text-align:center;color:var(--muted-1,#8ba1c2);padding:12px;">Loading…</td></tr></tbody></table>
         <div id="dfPager" style="display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap;font-family:'IBM Plex Mono',monospace;font-size:0.66rem;color:var(--muted-1,#8ba1c2);">
           <label style="font-size:0.55rem;text-transform:uppercase;letter-spacing:1px;color:var(--muted-2,#6d85a8);">Rows</label>
           <select id="dfPageSize" style="background:#04090f;border:0.5px solid #0e1e36;color:#e0eaf8;padding:3px 6px;border-radius:5px;font-family:inherit;font-size:0.66rem;outline:none;cursor:pointer;">
-            <option value="5">5</option><option value="10" selected>10</option><option value="25">25</option><option value="50">50</option><option value="0">All</option>
+            <option value="5" selected>5</option><option value="10">10</option><option value="25">25</option><option value="100">100</option><option value="0">All</option>
           </select>
           <span id="dfPagerInfo" style="margin:0 4px;"></span>
           <button class="copy-btn" id="dfFirst" style="padding:3px 8px;min-width:26px;" title="First">«</button>
@@ -217,7 +237,7 @@ function dailyFilesClusterJS(routePrefix, allowDelete) {
 // ── Daily Data Files (skip + trade JSONL, server-side paginated) ─────────────
 var _DF_PREFIX = '${routePrefix}';
 var _DF_CAN_DELETE = ${allowDelete ? 'true' : 'false'};
-var _dfPage = 1, _dfPageSize = 10;
+var _dfPage = 1, _dfPageSize = 5;
 function _dfFmtBytes(n){ if (!n) return '—'; if (n<1024) return n+' B'; if (n<1048576) return (n/1024).toFixed(1)+' KB'; return (n/1048576).toFixed(2)+' MB'; }
 async function loadDailyFiles(){
   var tbody = document.getElementById('dailyFilesRows');
@@ -439,7 +459,7 @@ function dayViewSectionHTML() {
         <button class="copy-btn" onclick="copyDayView(this)" style="margin-left:auto;">📋 Copy Day View</button>
       </div>
       <div style="overflow-x:auto;">
-        <table class="tbl">
+        <table class="tbl" data-own-pager>
           <thead><tr>
             <th>Date</th><th>Trades</th><th>Wins</th><th>Losses</th><th>PnL</th><th>Cumulative PnL</th>
           </tr></thead>
@@ -449,7 +469,7 @@ function dayViewSectionHTML() {
       <div id="dwPager" style="display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap;font-family:'IBM Plex Mono',monospace;font-size:0.66rem;color:var(--muted-1,#8ba1c2);">
         <label style="font-size:0.55rem;text-transform:uppercase;letter-spacing:1px;color:var(--muted-2,#6d85a8);">Rows</label>
         <select id="dwPageSize" style="background:#04090f;border:0.5px solid #0e1e36;color:#e0eaf8;padding:3px 6px;border-radius:5px;font-family:inherit;font-size:0.66rem;outline:none;cursor:pointer;">
-          <option value="5">5</option><option value="10" selected>10</option><option value="25">25</option><option value="50">50</option><option value="0">All</option>
+          <option value="5" selected>5</option><option value="10">10</option><option value="25">25</option><option value="100">100</option><option value="0">All</option>
         </select>
         <span id="dwPagerInfo" style="margin:0 4px;"></span>
         <button class="copy-btn" id="dwFirst" style="padding:3px 8px;min-width:26px;" title="First">«</button>
@@ -860,7 +880,7 @@ function toggleDayWise(){
   document.getElementById('dwToggle').classList.toggle('active', dwVisible);
   if(dwVisible) buildDayView();
 }
-var dwPage = 1, dwPageSize = 10;
+var dwPage = 1, dwPageSize = 5;
 function buildDayView(){
   var dayMap={};
   ACTIVE_TRADES.forEach(function(t){
@@ -1191,22 +1211,8 @@ function applyHistoryFilter(g){
     ? ALL_TRADES_JSON.slice()
     : ALL_TRADES_JSON.filter(function(t){ return String(t[FILTER_FIELD]==null?'Unknown':t[FILTER_FIELD]) === ACTIVE_FILTER; });
 
-  document.querySelectorAll('.session-card tbody tr').forEach(function(tr){
-    var pg = tr.getAttribute('data-filter-group');
-    tr.style.display = (ACTIVE_FILTER === 'ALL' || pg === ACTIVE_FILTER) ? '' : 'none';
-  });
-  document.querySelectorAll('.session-card').forEach(function(card){
-    var vis = Array.prototype.filter.call(card.querySelectorAll('tbody tr'), function(tr){ return tr.style.display !== 'none'; });
-    var n = vis.length, w = 0, l = 0, pnl = 0;
-    vis.forEach(function(tr){ var p = parseFloat(tr.getAttribute('data-pnl')) || 0; pnl += p; if (p > 0) w++; else if (p < 0) l++; });
-    var wr = n > 0 ? ((w/n)*100).toFixed(1) + '%' : '—';
-    var setText = function(sel, txt){ var el = card.querySelector(sel); if (el) el.textContent = txt; };
-    setText('.sc-trade-count', n + ' trade' + (n!==1 ? 's' : ''));
-    setText('.sc-wins', w + 'W'); setText('.sc-losses', l + 'L'); setText('.sc-wr', 'WR ' + wr);
-    var pe = card.querySelector('.session-pnl-val'); if (pe){ pe.style.color = pnl >= 0 ? '#10b981' : '#ef4444'; pe.textContent = fmtAnaSigned(pnl); }
-    var we = card.querySelector('.session-wl-val'); if (we) we.textContent = w + 'W / ' + l + 'L';
-    card.style.display = (n === 0 && ACTIVE_FILTER !== 'ALL') ? 'none' : '';
-  });
+  // Session cards are paged on the server — ask it for page 1 of this group.
+  hsSet({ group: ACTIVE_FILTER });
 
   var tn = ACTIVE_TRADES.length;
   var tw = ACTIVE_TRADES.filter(function(t){ return (t.pnl||0) > 0; }).length;
@@ -1221,7 +1227,9 @@ function applyHistoryFilter(g){
   var sumWrLabel = document.getElementById('sumWrLabel'); if (sumWrLabel) sumWrLabel.textContent = 'Win Rate' + suffix;
   var sumSessionsSub = document.getElementById('sumSessionsSub');
   if (sumSessionsSub){
-    var visS = Array.prototype.filter.call(document.querySelectorAll('.session-card'), function(c){ return c.style.display !== 'none'; }).length;
+    var visS = (ALL_SESSIONS_JSON || []).filter(function(s){
+      return (s.trades || []).some(function(t){ return String(t[FILTER_FIELD]==null?'Unknown':t[FILTER_FIELD]) === ACTIVE_FILTER; });
+    }).length;
     sumSessionsSub.textContent = ACTIVE_FILTER === 'ALL' ? 'across all time' : visS + ' session(s) with this ' + FILTER_LABEL.toLowerCase();
   }
 
@@ -1240,9 +1248,8 @@ function applyHistoryFilter(g){
 // ── Session cards (canonical BB_RSI column layout) ────────────────────────────
 function buildSessionCards(sessions, opts) {
   opts = opts || {};
+  // opts.filterField — rows carry data-filter-group; opts.replayMode — the "View chart" /replay mode.
   const emptyLabel = opts.emptyLabel || "Start paper trading to record your first session.";
-  const filterField = opts.filterField || null; // when set, rows carry data-filter-group for live filtering
-  const replayMode = opts.replayMode || ""; // strategy mode for the "View chart" deep-link into /replay
   if (!sessions || sessions.length === 0) {
     return `<div style="text-align:center;padding:60px 24px;background:#07111f;border:0.5px solid #0e1e36;border-radius:12px;">
         <div style="font-size:3rem;margin-bottom:16px;">📭</div>
@@ -1250,20 +1257,40 @@ function buildSessionCards(sessions, opts) {
         <div style="font-size:0.82rem;color:var(--muted-1,#8ba1c2);">${emptyLabel}</div>
        </div>`;
   }
-  return sessions.slice().reverse().map((s, idx) => {
-    const sIdx = sessions.length - idx;
-    const actualIdx = sessions.length - 1 - idx;
-    const trades = s.trades || [];
-    const sessionWins   = trades.filter(t => t.pnl > 0).length;
-    const sessionLosses = trades.filter(t => t.pnl < 0).length;
-    const winRate = trades.length ? ((sessionWins / trades.length) * 100).toFixed(1) + "%" : "—";
-    // Session PnL field name varies by strategy (bb_rsi/pa/orb: pnl, ema_rsi_st: sessionPnl);
-    // fall back to summing trade PnL so the header always shows a number.
-    const sPnl = (typeof s.pnl === "number") ? s.pnl
-               : (typeof s.sessionPnl === "number") ? s.sessionPnl
-               : trades.reduce((a, t) => a + (typeof t.pnl === "number" ? t.pnl : 0), 0);
+  return sessions.slice().reverse().map((s, idx) => sessionCardHTML(s, sessions.length - 1 - idx, opts)).join("");
+}
 
-    const tradeRows = trades.map((t, ti) => {
+// Session PnL field name varies by strategy (bb_rsi/pa/orb: pnl, ema_rsi_st: sessionPnl);
+// fall back to summing trade PnL so the header always shows a number.
+function _sessionPnl(s) {
+  const trades = s.trades || [];
+  return (typeof s.pnl === "number") ? s.pnl
+       : (typeof s.sessionPnl === "number") ? s.sessionPnl
+       : trades.reduce((a, t) => a + (typeof t.pnl === "number" ? t.pnl : 0), 0);
+}
+
+/**
+ * One session card. `actualIdx` is the session's index in the full book (what
+ * Delete / Report / the trade modal address). `shownIdxs` (optional) lists the
+ * trade indices to render — a filtered view; the header then counts only those,
+ * and each row keeps its ORIGINAL index so the 👁 View modal opens the right trade.
+ */
+function sessionCardHTML(s, actualIdx, opts, shownIdxs) {
+  opts = opts || {};
+  const filterField = opts.filterField || null;
+  const replayMode = opts.replayMode || "";
+  const sIdx = actualIdx + 1;
+  const all = s.trades || [];
+  const picked = Array.isArray(shownIdxs) ? shownIdxs.map(ti => [all[ti], ti]) : all.map((t, ti) => [t, ti]);
+  const trades = picked.map(p => p[0]);
+  const sessionWins   = trades.filter(t => t.pnl > 0).length;
+  const sessionLosses = trades.filter(t => t.pnl < 0).length;
+  const winRate = trades.length ? ((sessionWins / trades.length) * 100).toFixed(1) + "%" : "—";
+  const sPnl = Array.isArray(shownIdxs)
+    ? trades.reduce((a, t) => a + (typeof t.pnl === "number" ? t.pnl : 0), 0)
+    : _sessionPnl(s);
+  {
+    const tradeRows = picked.map(([t, ti]) => {
       const badgeCls = t.side === "CE" ? "badge-ce" : "badge-pe";
       const entrySpot = inr(t.spotAtEntry || t.entryPrice);
       const exitSpot = inr(t.spotAtExit || t.exitPrice);
@@ -1324,7 +1351,255 @@ function buildSessionCards(sessions, opts) {
       </div>` : `<div style="padding:14px 20px;color:var(--muted-1,#8ba1c2);font-size:0.82rem;">No trades in this session.</div>`}
       </div>
     </div>`;
-  }).join("");
+  }
+}
+
+// ── Sessions list, server-side (filter → sort → page) ────────────────────────
+// renderHistoryPage registers the exact session array it embeds (same order,
+// same indices as ALL_SESSIONS_JSON, so Delete / Report / 👁 View keep
+// addressing the right session) and the page fetches one page of cards at a
+// time through /consolidation/data?table=history&prefix=<routePrefix>&…
+// Bounded: the most recent few pages only, dropped after 30 idle minutes —
+// a miss just asks the reader to reload the page.
+const _HIST_REG = new Map();
+const _HIST_REG_MAX = 8;
+const _HIST_REG_TTL_MS = 30 * 60 * 1000;
+function _registerHistory(prefix, entry) {
+  _HIST_REG.delete(prefix);
+  _HIST_REG.set(prefix, Object.assign({}, entry, { at: Date.now() }));
+  while (_HIST_REG.size > _HIST_REG_MAX) _HIST_REG.delete(_HIST_REG.keys().next().value);
+}
+function _lookupHistory(prefix) {
+  const e = _HIST_REG.get(prefix);
+  if (!e) return null;
+  if (Date.now() - e.at > _HIST_REG_TTL_MS) { _HIST_REG.delete(prefix); return null; }
+  e.at = Date.now();
+  return e;
+}
+
+const _HIST_SORTS = new Set(["date", "pnl", "trades", "wr"]);
+const _YMD = /^\d{4}-\d{2}-\d{2}$/;
+/**
+ * Filter, sort and page a session book.
+ * query: page, pageSize (5/10/25/100; 0 or "all" = All; default 5),
+ *        sort (date|pnl|trades|wr, default date), dir (asc|desc, default desc),
+ *        side (CE|PE), result (win|loss), from / to (IST YYYY-MM-DD, on the
+ *        session day), q (text in side/symbol/strike/reasons/times),
+ *        group (value of cfg.filter.field; "ALL" = none).
+ * A trade-level filter (side/result/q/group) keeps only sessions with a
+ * matching trade, and those cards show only the matching trades.
+ */
+function historySessionsQuery(sessions, query, opts) {
+  sessions = Array.isArray(sessions) ? sessions : [];
+  query = query || {};
+  opts = opts || {};
+  const filterField = opts.filterField || null;
+  const side = String(query.side || "").toUpperCase();
+  const result = String(query.result || "").toLowerCase();
+  const from = _YMD.test(String(query.from || "")) ? String(query.from) : "";
+  const to = _YMD.test(String(query.to || "")) ? String(query.to) : "";
+  const text = String(query.q || "").trim().toLowerCase().slice(0, 200);
+  const group = (filterField && query.group && query.group !== "ALL") ? String(query.group) : "";
+  const sort = _HIST_SORTS.has(String(query.sort)) ? String(query.sort) : "date";
+  const dir = query.dir === "asc" ? "asc" : "desc";
+  const tradeLevel = !!((side === "CE" || side === "PE") || result === "win" || result === "loss" || text || group);
+
+  const matchTrade = (t) => {
+    if ((side === "CE" || side === "PE") && String(t.side || "").toUpperCase() !== side) return false;
+    if (result === "win" && !(t.pnl > 0)) return false;
+    if (result === "loss" && !(t.pnl < 0)) return false;
+    if (group && String(t[filterField] == null ? "Unknown" : t[filterField]) !== group) return false;
+    if (text) {
+      const hay = [t.side, t.symbol, t.optionStrike, t.entryReason, t.exitReason, t.entryTime, t.exitTime]
+        .map(v => (v == null ? "" : String(v))).join(" ").toLowerCase();
+      if (hay.indexOf(text) === -1) return false;
+    }
+    return true;
+  };
+
+  const items = [];
+  sessions.forEach((s, idx) => {
+    const day = s.istDay || istDayFromAny(s.date) || "";
+    if (from && !(day && day >= from)) return;
+    if (to && !(day && day <= to)) return;
+    const trades = s.trades || [];
+    let shown = null, pnl, n, wins;
+    if (tradeLevel) {
+      shown = [];
+      trades.forEach((t, ti) => { if (matchTrade(t)) shown.push(ti); });
+      if (!shown.length) return;
+      pnl = shown.reduce((a, ti) => a + (typeof trades[ti].pnl === "number" ? trades[ti].pnl : 0), 0);
+      n = shown.length;
+      wins = shown.filter(ti => trades[ti].pnl > 0).length;
+    } else {
+      pnl = _sessionPnl(s);
+      n = trades.length;
+      wins = trades.filter(t => t.pnl > 0).length;
+    }
+    items.push({ idx, day, shown, pnl, n, wr: n ? wins / n : -1 });
+  });
+
+  const sign = dir === "asc" ? 1 : -1;
+  const keyOf = { date: it => it.day, pnl: it => it.pnl, trades: it => it.n, wr: it => it.wr }[sort];
+  items.sort((a, b) => {
+    const x = keyOf(a), y = keyOf(b);
+    const r = (typeof x === "number" && typeof y === "number") ? x - y : String(x).localeCompare(String(y));
+    return sign * (r || (a.idx - b.idx));
+  });
+
+  const pg = dailyFilesPaginate(items, { page: query.page, pageSize: query.pageSize === undefined ? 5 : query.pageSize });
+  let html;
+  if (!sessions.length) html = buildSessionCards([], { emptyLabel: opts.emptyLabel });
+  else if (!pg.rows.length) html = `<div class="hs-empty">No sessions match these filters.</div>`;
+  else html = pg.rows.map(it => sessionCardHTML(sessions[it.idx], it.idx, opts, it.shown)).join("");
+  return { success: true, html, total: pg.total, page: pg.page, pageSize: pg.pageSize,
+           totalPages: pg.totalPages, sessionsTotal: sessions.length, sort, dir };
+}
+
+function _hsInfo(d) {
+  if (!d.total) return "0 of 0";
+  const ps = d.pageSize || 0;
+  const s = ps ? (d.page - 1) * ps + 1 : 1;
+  const e = ps ? Math.min(d.total, d.page * ps) : d.total;
+  return `${s}–${e} of ${d.total}` + (ps ? ` · pg ${d.page}/${d.totalPages}` : "");
+}
+
+// Filters + sort above the session cards, pager below. First page is server-rendered.
+function sessionsToolbarHTML(first) {
+  const dis = (b) => (b ? " disabled" : "");
+  return `
+    <div class="tbar hs-bar" id="hsBar">
+      <select id="hsSide" aria-label="Side"><option value="">All sides</option><option value="CE">CE</option><option value="PE">PE</option></select>
+      <select id="hsResult" aria-label="Result"><option value="">Wins + losses</option><option value="win">Wins</option><option value="loss">Losses</option></select>
+      <input type="date" id="hsFrom" aria-label="From date" title="From (session day)"/>
+      <input type="date" id="hsTo" aria-label="To date" title="To (session day)"/>
+      <input type="search" id="hsQ" placeholder="Search symbol / reason…" aria-label="Search trades"/>
+      <select id="hsSort" aria-label="Sort sessions by"><option value="date">Date</option><option value="pnl">P&amp;L</option><option value="trades">Trades</option><option value="wr">Win rate</option></select>
+      <button type="button" class="dw-toggle" id="hsDir" aria-label="Sort direction">↓ Desc</button>
+      <button type="button" class="dw-toggle" id="hsClear">Clear</button>
+    </div>
+    <div id="hsList">${first.html}</div>
+    <div class="hs-pager" id="hsPager">
+      <label for="hsPageSize">Rows</label>
+      <select id="hsPageSize"><option value="5" selected>5</option><option value="10">10</option><option value="25">25</option><option value="100">100</option><option value="0">All</option></select>
+      <span id="hsInfo">${_hsInfo(first)}</span>
+      <button type="button" class="copy-btn" id="hsFirst" title="First"${dis(first.page <= 1)}>«</button>
+      <button type="button" class="copy-btn" id="hsPrev" title="Prev"${dis(first.page <= 1)}>‹</button>
+      <button type="button" class="copy-btn" id="hsNext" title="Next"${dis(first.page >= first.totalPages)}>›</button>
+      <button type="button" class="copy-btn" id="hsLast" title="Last"${dis(first.page >= first.totalPages)}>»</button>
+    </div>`;
+}
+
+// Client runtime for the server-paged session list. Must be emitted BEFORE
+// dayViewAnalyticsJS: its ?filter= handler calls hsSet() while the page loads.
+function sessionsClientJS(routePrefix, first) {
+  return `
+// ── Sessions list (server-side page / filter / sort) ────────────────────────
+var HS_PREFIX = ${JSON.stringify(String(routePrefix || ""))};
+var HS = { page: 1, pageSize: 5, sort: 'date', dir: 'desc', side: '', result: '', from: '', to: '', q: '', group: 'ALL',
+           totalPages: ${Number(first.totalPages) || 1} };
+var _hsSeq = 0, _hsReady = false, _hsDirty = false, _hsOpenDate = '';
+function _hsQuery(){
+  var p = new URLSearchParams();
+  p.set('table', 'history'); p.set('prefix', HS_PREFIX);
+  p.set('page', String(HS.page)); p.set('pageSize', String(HS.pageSize));
+  p.set('sort', HS.sort); p.set('dir', HS.dir);
+  ['side','result','from','to','q'].forEach(function(k){ if (HS[k]) p.set(k, HS[k]); });
+  if (HS.group && HS.group !== 'ALL') p.set('group', HS.group);
+  return p.toString();
+}
+function _hsRenderPager(d){
+  var total = d.total || 0, page = d.page || 1, tp = d.totalPages || 1, ps = HS.pageSize;
+  HS.page = page; HS.totalPages = tp;
+  var info = document.getElementById('hsInfo');
+  if (info){
+    if (!total) info.textContent = '0 of 0';
+    else if (!ps) info.textContent = '1\\u2013' + total + ' of ' + total;
+    else info.textContent = ((page-1)*ps+1) + '\\u2013' + Math.min(total, page*ps) + ' of ' + total + ' \\u00b7 pg ' + page + '/' + tp;
+  }
+  var set = function(id, off){ var b = document.getElementById(id); if (b) b.disabled = off; };
+  set('hsFirst', page <= 1); set('hsPrev', page <= 1); set('hsNext', page >= tp); set('hsLast', page >= tp);
+}
+function _hsOpenDeepLink(){
+  if (!_hsOpenDate) return;
+  var want = _hsOpenDate; _hsOpenDate = '';
+  var cards = Array.prototype.filter.call(document.querySelectorAll('#hsList .session-card'), function(c){ return c.getAttribute('data-session-date') === want; });
+  if (!cards.length) return;
+  cards.forEach(function(c){ c.classList.add('open'); });
+  cards[0].scrollIntoView({ behavior: 'smooth', block: 'start' });
+  cards[0].style.outline = '2px solid #3b82f6';
+  cards[0].style.outlineOffset = '2px';
+}
+async function loadHistSessions(){
+  if (!_hsReady){ _hsDirty = true; return; }
+  var seq = ++_hsSeq;
+  var list = document.getElementById('hsList');
+  if (!list) return;
+  list.style.opacity = '0.5';
+  try {
+    var r = await fetch('/consolidation/data?' + _hsQuery(), { cache: 'no-store' });
+    var d = await r.json();
+    if (seq !== _hsSeq) return;
+    if (!d || !d.success){
+      list.innerHTML = '<div class="hs-empty">' + ((d && d.error) || 'Could not load sessions.')
+        + ' <button type="button" class="copy-btn" onclick="location.reload()">Reload</button></div>';
+      _hsRenderPager({ total: 0, page: 1, totalPages: 1 });
+      return;
+    }
+    list.innerHTML = d.html;
+    _hsRenderPager(d);
+    _hsOpenDeepLink();
+  } catch(e) {
+    if (seq === _hsSeq) list.innerHTML = '<div class="hs-empty">Failed to load sessions: ' + ((e && e.message) || e) + '</div>';
+  } finally {
+    if (seq === _hsSeq) list.style.opacity = '';
+  }
+}
+// Change any of page/pageSize/sort/dir/filters; every change except paging goes back to page 1.
+function hsSet(patch){
+  var paging = Object.keys(patch).every(function(k){ return k === 'page'; });
+  for (var k in patch) HS[k] = patch[k];
+  if (!paging) HS.page = 1;
+  loadHistSessions();
+}
+function _hsSyncDir(){ var b = document.getElementById('hsDir'); if (b) b.textContent = HS.dir === 'asc' ? '\\u2191 Asc' : '\\u2193 Desc'; }
+(function wireHs(){
+  var on = function(id, ev, fn){ var el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+  on('hsSide', 'change', function(e){ hsSet({ side: e.target.value }); });
+  on('hsResult', 'change', function(e){ hsSet({ result: e.target.value }); });
+  on('hsFrom', 'change', function(e){ hsSet({ from: e.target.value }); });
+  on('hsTo', 'change', function(e){ hsSet({ to: e.target.value }); });
+  var qt = null;
+  on('hsQ', 'input', function(e){ clearTimeout(qt); var v = e.target.value.trim(); qt = setTimeout(function(){ hsSet({ q: v }); }, 300); });
+  on('hsSort', 'change', function(e){ hsSet({ sort: e.target.value }); });
+  on('hsDir', 'click', function(){ hsSet({ dir: HS.dir === 'asc' ? 'desc' : 'asc' }); _hsSyncDir(); });
+  on('hsClear', 'click', function(){
+    ['hsSide','hsResult','hsFrom','hsTo','hsQ'].forEach(function(id){ var el = document.getElementById(id); if (el) el.value = ''; });
+    hsSet({ side: '', result: '', from: '', to: '', q: '' });
+  });
+  on('hsPageSize', 'change', function(e){ hsSet({ pageSize: parseInt(e.target.value, 10) || 0 }); });
+  on('hsFirst', 'click', function(){ if (HS.page > 1) hsSet({ page: 1 }); });
+  on('hsPrev', 'click', function(){ if (HS.page > 1) hsSet({ page: HS.page - 1 }); });
+  on('hsNext', 'click', function(){ if (HS.page < HS.totalPages) hsSet({ page: HS.page + 1 }); });
+  on('hsLast', 'click', function(){ if (HS.page < HS.totalPages) hsSet({ page: HS.totalPages }); });
+  // Deep link from the Consolidation Report: ?date=YYYY-MM-DD narrows the list
+  // to that day and opens its session card(s).
+  try {
+    var want = new URLSearchParams(location.search).get('date');
+    if (want && want.length === 10){
+      HS.from = want; HS.to = want; _hsOpenDate = want; _hsDirty = true;
+      var f = document.getElementById('hsFrom'), t = document.getElementById('hsTo');
+      if (f) f.value = want; if (t) t.value = want;
+    }
+  } catch(_){}
+})();`;
+}
+
+/** One page of a registered history page's sessions (see _registerHistory). */
+function historySessionsPage(prefix, query) {
+  const e = _lookupHistory(String(prefix || ""));
+  if (!e) return { success: false, stale: true, error: "This history page has expired on the server — reload the page." };
+  return historySessionsQuery(e.sessions, query, e.opts);
 }
 
 /**
@@ -1396,7 +1671,11 @@ function renderHistoryPage(cfg) {
       </label>`;
   }
 
-  const sessionCards = buildSessionCards(sessions, { emptyLabel: cfg.emptyLabel, filterField: filter && filter.field, replayMode: cfg.replayMode !== undefined ? cfg.replayMode : (cfg.routePrefix || "").replace(/^\//, "") });
+  const cardOpts = { emptyLabel: cfg.emptyLabel, filterField: filter && filter.field, replayMode: cfg.replayMode !== undefined ? cfg.replayMode : (cfg.routePrefix || "").replace(/^\//, "") };
+  // Sessions are paged on the server: register this exact array (indices match
+  // ALL_SESSIONS_JSON) and render page 1 inline so the first paint needs no fetch.
+  _registerHistory(String(cfg.routePrefix || ""), { sessions, opts: cardOpts });
+  const firstPage = historySessionsQuery(sessions, { page: 1, pageSize: 5, sort: "date", dir: "desc" }, cardOpts);
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1464,8 +1743,8 @@ ${buildSidebar(cfg.sidebarKey, false)}
 
     ${analyticsSectionHTML(cfg.extraAnalyticsHTML)}
 
-    <div class="section-title">Sessions — newest first</div>
-    ${sessionCards}
+    <div class="section-title">Sessions</div>
+    ${sessionsToolbarHTML(firstPage)}
 
   </div>
 </div>
@@ -1498,6 +1777,7 @@ function openContractNote(scope, idx){
   }
   openContractNoteFor(CN_STRAT_LABEL+' — Contract Note', sub, trades, file);
 }
+${sessionsClientJS(cfg.routePrefix, firstPage)}
 ${tradeModalJS()}
 ${dayViewAnalyticsJS({ routePrefix: cfg.routePrefix, startCap, filter })}
 ${cfg.extraAnalyticsJS || ""}
@@ -1521,19 +1801,10 @@ ${tableEnhancerJS()}
   document.addEventListener('mouseout', function(e){ var td = e.target.closest && e.target.closest('[data-rtip]'); if (td && !td.contains(e.relatedTarget)) hide(); });
   addEventListener('scroll', hide, true);
 })();
-// Deep-link from the Consolidation Report: /<mode>-paper/history?date=YYYY-MM-DD
-// opens every session card recorded on that day and scrolls to the first one, so
-// the P&L cell that was clicked lands directly on its trade rows.
-(function(){
-  var want = new URLSearchParams(location.search).get('date');
-  if (!want) return;
-  var cards = document.querySelectorAll('.session-card[data-session-date="' + CSS.escape(want) + '"]');
-  if (!cards.length) return;
-  cards.forEach(function(c){ c.classList.add('open'); });
-  cards[0].scrollIntoView({ behavior: 'smooth', block: 'start' });
-  cards[0].style.outline = '2px solid #3b82f6';
-  cards[0].style.outlineOffset = '2px';
-})();
+// Everything above is wired — fetch the session list now if a ?date= deep link
+// (Consolidation Report → this day's cards, opened) or ?filter= changed it.
+_hsReady = true;
+if (_hsDirty) loadHistSessions();
 </script>
 </body>
 </html>`;
@@ -1546,6 +1817,8 @@ module.exports = {
   dailyFilesClusterJS,
   jsonlModalHTML,
   dailyFilesPaginate,
+  historySessionsQuery,
+  historySessionsPage,
   themeInitScript,
   historyLightCSS,
 };

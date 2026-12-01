@@ -24,7 +24,7 @@ const router  = express.Router();
 const page         = require("../services/backtestPage");
 const backtestJobs = require("../utils/backtestJobManager");
 const resultStore  = require("../utils/resultStore");
-const { renderBacktestResults } = require("../utils/backtestUI");
+const { renderBacktestResults, backtestTradesHandler } = require("../utils/backtestUI");
 const { buildSidebar, sidebarCSS, faviconLink, modalCSS, modalJS, clearCacheButtonHTML, clearCacheJS } = require("../utils/sharedNav");
 const { resolveTheme } = require("../utils/theme");
 
@@ -691,6 +691,8 @@ router.get("/options.json", (req, res) => {
 });
 
 router.get("/status", (req, res) => res.json(page.status(String(req.query.jobId || ""))));
+// One page of a rendered run's trades table (server-side filter/sort/paging).
+router.get("/trades", backtestTradesHandler);
 
 router.get("/idle", (req, res) => {
   if (req.accepts(["json", "html"]) === "json" || req.query.json === "1") return res.json({ idle: backtestJobs.isIdle() });

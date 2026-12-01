@@ -63,14 +63,64 @@ function validMode(m) { return MODES.includes(m); }
 function validDate(d) { return typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d); }
 
 // Parse ?page= / ?pageSize=. Returns null when ?page is absent (legacy callers).
-// pageSize is clamped to 100 (the largest option the UI offers) so one request
-// can never ask for a 500-file count sweep.
-function parsePaging(req, defaultSize = 10, maxSize = 100) {
+// The UI offers 5 / 10 / 25 / 100 / All. A numeric pageSize is clamped to 100;
+// ?pageSize=all (or 0) is the explicit "All" option and returns every row.
+function parsePaging(req, defaultSize = 5, maxSize = 100) {
   const rawPage = req.query.page;
   if (rawPage === undefined || rawPage === null || rawPage === "") return null;
+  const rawSize = String(req.query.pageSize == null ? "" : req.query.pageSize).trim().toLowerCase();
+  if (rawSize === "all" || rawSize === "0") return { page: 1, pageSize: Infinity, all: true };
   const page = Math.max(1, parseInt(rawPage, 10) || 1);
-  const pageSize = Math.min(Math.max(parseInt(req.query.pageSize, 10) || defaultSize, 1), maxSize);
-  return { page, pageSize };
+  const pageSize = Math.min(Math.max(parseInt(rawSize, 10) || defaultSize, 1), maxSize);
+  return { page, pageSize, all: false };
+}
+
+// Slice one page out of an already filtered + sorted array. The page is
+// clamped to the last page so a delete that empties the current page lands on
+// the new last page instead of an empty table. pageSize in the result is the
+// real number of rows a page holds (the total when "All").
+function pageOf(rows, paging) {
+  const total = rows.length;
+  if (!paging || paging.all) return { page: 1, pageSize: total, all: !!(paging && paging.all), rows };
+  const page = Math.min(paging.page, Math.max(1, Math.ceil(total / paging.pageSize)));
+  const start = (page - 1) * paging.pageSize;
+  return { page, pageSize: paging.pageSize, all: false, rows: rows.slice(start, start + paging.pageSize) };
+}
+
+// ?sort=<key>&dir=asc|desc, restricted to the keys a route allows. Unknown keys
+// fall back to the route's default so a stale bookmark can't 400 the table.
+function parseSort(req, allowed, dfltKey, dfltDir) {
+  const k = String(req.query.sort || "");
+  const key = Object.prototype.hasOwnProperty.call(allowed, k) ? k : dfltKey;
+  const d = String(req.query.dir || "").toLowerCase();
+  const dir = d === "asc" || d === "desc" ? d : (key === dfltKey ? dfltDir : "asc");
+  return { key, dir };
+}
+
+// Stable sort by one getter. Numbers compare numerically, everything else as
+// case-insensitive natural text; empty values always sink to the bottom.
+function sortRows(rows, getter, dir) {
+  const sign = dir === "asc" ? 1 : -1;
+  const isEmpty = (v) => v === null || v === undefined || v === "";
+  return rows.slice().sort((a, b) => {
+    const va = getter(a), vb = getter(b);
+    if (isEmpty(va) || isEmpty(vb)) return isEmpty(va) === isEmpty(vb) ? 0 : (isEmpty(va) ? 1 : -1);
+    if (typeof va === "number" && typeof vb === "number") return (va - vb) * sign;
+    return String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: "base" }) * sign;
+  });
+}
+
+// ?q= text search, lower-cased and length-capped.
+function parseQuery(req) {
+  return String(req.query.q || "").trim().toLowerCase().slice(0, 200);
+}
+
+// ?from= / ?to= (YYYY-MM-DD, inclusive) applied to a list of { date } rows.
+function filterDateRange(rows, req) {
+  const from = validDate(String(req.query.from || "")) ? String(req.query.from) : "";
+  const to   = validDate(String(req.query.to || ""))   ? String(req.query.to)   : "";
+  if (!from && !to) return rows;
+  return rows.filter(r => (!from || r.date >= from) && (!to || r.date <= to));
 }
 
 // ── Per-file scan cache ─────────────────────────────────────────────────────
@@ -285,33 +335,49 @@ async function streamAiReport(req, res, fps, kind, baseName, meta) {
 
 // ── GET /trade-logs/list — daily files. Supports ?mode= for per-mode paging. ─
 // Legacy shape (no params)        → { success, modes: { ema_rsi_st: [...], ... } }
-// Paged shape (?mode=&page=...)   → { success, mode, page, pageSize, total, count, rows }
+// Paged shape (?mode=&page=...)   → { success, mode, page, pageSize, all, total, count, rows, sort, dir }
+//   ?pageSize=5|10|25|100|all  ?sort=date|trades|size|mtime  ?dir=asc|desc
+//   ?q= (date substring)  ?from=&to= (YYYY-MM-DD, inclusive)
+const FILE_SORTS = { date: r => r.date, trades: r => r.trades, size: r => r.size, mtime: r => r.mtimeMs };
 router.get("/list", async (req, res) => {
   try {
   const requestedMode = String(req.query.mode || "").toLowerCase();
-  const paging = parsePaging(req, 10);
+  const paging = parsePaging(req);
 
   if (requestedMode) {
     if (!validMode(requestedMode)) return res.status(400).json({ success: false, error: "bad mode" });
     let dates;
     try { dates = tradeLogger.listDailyDates(requestedMode); }
     catch (_) { dates = []; }
-    const total = dates.length;
-    const slice = paging
-      ? dates.slice((paging.page - 1) * paging.pageSize, (paging.page - 1) * paging.pageSize + paging.pageSize)
-      : dates;
-    const rows = [];
-    for (const f of slice) {
+    const sort = parseSort(req, FILE_SORTS, "date", "desc");
+    const q = parseQuery(req);
+    let files = filterDateRange(dates, req);
+    if (q) files = files.filter(f => f.date.includes(q));
+    // Counting means parsing the file, so only count every file when the sort
+    // needs it; otherwise just the page being returned. Scans are cached.
+    const count = async (f) => {
+      if (f.trades !== undefined) return f;
       const c = await countTradesFile(requestedMode, f.date, f.size, f.mtimeMs);
-      rows.push({ date: f.date, size: f.size, mtimeMs: f.mtimeMs, trades: c.trades, checkpoints: c.checkpoints });
+      return { date: f.date, size: f.size, mtimeMs: f.mtimeMs, trades: c.trades, checkpoints: c.checkpoints };
+    };
+    if (sort.key === "trades") {
+      const all = [];
+      for (const f of files) all.push(await count(f));
+      files = all;
     }
+    const pg = pageOf(sortRows(files, FILE_SORTS[sort.key], sort.dir), paging);
+    const rows = [];
+    for (const f of pg.rows) rows.push(await count(f));
     return res.json({
       success: true,
       mode: requestedMode,
-      page: paging ? paging.page : 1,
-      pageSize: paging ? paging.pageSize : total,
-      total,
+      page: pg.page,
+      pageSize: pg.pageSize,
+      all: pg.all,
+      total: files.length,
+      unfilteredTotal: dates.length,
       count: rows.length,
+      sort: sort.key, dir: sort.dir,
       rows,
     });
   }
@@ -364,12 +430,12 @@ router.get("/view", async (req, res) => {
     const trades = await readParsedAsync(fp);
     return res.json({ success: true, mode, date, count: trades.length, trades });
   }
-  const start = (paging.page - 1) * paging.pageSize;
+  const start = (paging.page - 1) * (paging.all ? 0 : paging.pageSize);
   const { total, slice } = await readPageAsync(fp, "trades", start, paging.pageSize);
   res.json({
     success: true,
     mode, date,
-    page: paging.page, pageSize: paging.pageSize,
+    page: paging.page, pageSize: paging.all ? total : paging.pageSize, all: paging.all,
     total, count: slice.length,
     trades: slice,
   });
@@ -523,32 +589,48 @@ async function countSkipsFile(mode, date, size, mtimeMs) {
 }
 
 // ── GET /trade-logs/skips/list — daily skip files. Same paging contract as /list.
+//   ?sort=date|skips|size|mtime  ?q= matches the date or any gate name in the file
+const SKIP_SORTS = { date: r => r.date, skips: r => r.total, size: r => r.size, mtime: r => r.mtimeMs };
 router.get("/skips/list", async (req, res) => {
   try {
   const requestedMode = String(req.query.mode || "").toLowerCase();
-  const paging = parsePaging(req, 10);
+  const paging = parsePaging(req);
 
   if (requestedMode) {
     if (!validMode(requestedMode)) return res.status(400).json({ success: false, error: "bad mode" });
     let dates;
     try { dates = skipLogger.listDates(requestedMode); }
     catch (_) { dates = []; }
-    const total = dates.length;
-    const slice = paging
-      ? dates.slice((paging.page - 1) * paging.pageSize, (paging.page - 1) * paging.pageSize + paging.pageSize)
-      : dates;
-    const rows = [];
-    for (const f of slice) {
+    const sort = parseSort(req, SKIP_SORTS, "date", "desc");
+    const q = parseQuery(req);
+    let files = filterDateRange(dates, req);
+    const count = async (f) => {
+      if (f.total !== undefined) return f;
       const c = await countSkipsFile(requestedMode, f.date, f.size, f.mtimeMs);
-      rows.push({ date: f.date, size: f.size, mtimeMs: f.mtimeMs, total: c.total, byGate: c.byGate });
+      return { date: f.date, size: f.size, mtimeMs: f.mtimeMs, total: c.total, byGate: c.byGate };
+    };
+    // A gate-name search or a sort by skip count needs every file's gate
+    // tally; both come from the cached per-file scan.
+    if (q || sort.key === "skips") {
+      const all = [];
+      for (const f of files) all.push(await count(f));
+      files = q
+        ? all.filter(f => f.date.includes(q) || Object.keys(f.byGate).some(g => g.toLowerCase().includes(q)))
+        : all;
     }
+    const pg = pageOf(sortRows(files, SKIP_SORTS[sort.key], sort.dir), paging);
+    const rows = [];
+    for (const f of pg.rows) rows.push(await count(f));
     return res.json({
       success: true,
       mode: requestedMode,
-      page: paging ? paging.page : 1,
-      pageSize: paging ? paging.pageSize : total,
-      total,
+      page: pg.page,
+      pageSize: pg.pageSize,
+      all: pg.all,
+      total: files.length,
+      unfilteredTotal: dates.length,
       count: rows.length,
+      sort: sort.key, dir: sort.dir,
       rows,
     });
   }
@@ -585,12 +667,12 @@ router.get("/skips/view", async (req, res) => {
     const skips = await readParsedAsync(fp);
     return res.json({ success: true, mode, date, count: skips.length, skips });
   }
-  const start = (paging.page - 1) * paging.pageSize;
+  const start = (paging.page - 1) * (paging.all ? 0 : paging.pageSize);
   const { total, slice } = await readPageAsync(fp, "skips", start, paging.pageSize);
   res.json({
     success: true,
     mode, date,
-    page: paging.page, pageSize: paging.pageSize,
+    page: paging.page, pageSize: paging.all ? total : paging.pageSize, all: paging.all,
     total, count: slice.length,
     skips: slice,
   });
@@ -714,12 +796,16 @@ router.post("/skips/delete-all", (req, res) => {
 });
 
 // ── GET /trade-logs/audit — settings audit entries (newest first) ───────────
-// Filters (key, action, noted) are applied server-side. ?page= enables paging.
+// Filters (key, action, noted, q) are applied server-side. ?page= enables paging.
+//   ?q= searches key / note / source / from / to   ?sort=ts|action|key|source  ?dir=asc|desc
+const AUDIT_SORTS = { ts: e => e.ts, action: e => e.action, key: e => e.key, source: e => e.source };
 router.get("/audit", (req, res) => {
   const key    = req.query.key || null;
   const action = req.query.action || null;
   const onlyNoted = String(req.query.noted || "") === "1";
   const paging = parsePaging(req, 25);
+  const q = parseQuery(req);
+  const sort = parseSort(req, AUDIT_SORTS, "ts", "desc");
 
   // When paged, read full filtered set then slice. When not paged, honor legacy ?limit=.
   const limit = paging
@@ -734,14 +820,20 @@ router.get("/audit", (req, res) => {
   if (!paging) {
     return res.json({ success: true, count: entries.length, entries });
   }
+  if (q) {
+    const hay = (v) => (v === null || v === undefined ? "" : String(v)).toLowerCase();
+    entries = entries.filter(e => [e.key, e.note, e.source, e.action, e.from, e.to].some(v => hay(v).includes(q)));
+  }
+  // readAuditLog is newest-first already, which is the default ts/desc order.
+  if (!(sort.key === "ts" && sort.dir === "desc")) entries = sortRows(entries, AUDIT_SORTS[sort.key], sort.dir);
   const total = entries.length;
-  const start = (paging.page - 1) * paging.pageSize;
-  const slice = entries.slice(start, start + paging.pageSize);
+  const pg = pageOf(entries, paging);
   res.json({
     success: true,
-    page: paging.page, pageSize: paging.pageSize,
-    total, count: slice.length,
-    entries: slice,
+    page: pg.page, pageSize: pg.pageSize, all: pg.all,
+    total, count: pg.rows.length,
+    sort: sort.key, dir: sort.dir,
+    entries: pg.rows,
   });
 });
 
@@ -885,6 +977,11 @@ router.get("/", (req, res) => {
     .filt-bar { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; align-items:center; }
     .filt-bar input, .filt-bar select { padding:6px 10px; background:#0a1528; border:1px solid #1e3a5a; border-radius:6px; color:#c8d8f0; font-family:inherit; font-size:0.72rem; outline:none; }
     .filt-bar label { font-size:0.66rem; color:var(--muted-1,#8ba1c2); text-transform:uppercase; letter-spacing:0.5px; }
+    /* Sortable column headers — the click sends ?sort=&dir= to the server. */
+    .th-sort { background:none; border:0; padding:0; margin:0; font:inherit; color:inherit; text-transform:inherit; letter-spacing:inherit; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+    .th-sort:hover, .th-sort.on { color:#60a5fa; }
+    .th-sort .sort-ind { font-size:0.7em; opacity:0.85; }
+    .sort-mobile { display:none; }
     .badge-ck { display:inline-block; padding:1px 7px; font-size:0.6rem; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.3); border-radius:4px; color:#fbbf24; margin-left:6px; }
 
     /* Audit table */
@@ -945,10 +1042,15 @@ router.get("/", (req, res) => {
       .files-toolbar .btn-download-all { flex:1 1 100%; justify-content:center; min-height:44px; }
       .dl-range-lbl { flex:1 1 calc(50% - 4px); }
       .dl-range-inp { flex:1; min-height:40px; }
-      .filt-bar input[type="text"], .filt-bar select { flex:1 1 100%; min-height:40px; }
+      .filt-bar input[type="text"], .filt-bar select { flex:1 1 100%; min-height:44px; font-size:16px; }
+      .filt-bar .dl-range-lbl { flex:1 1 calc(50% - 4px); }
+      /* thead is hidden in card mode, so sorting moves to a select. */
+      .filt-bar select.sort-mobile { display:block; }
       .tab { padding:9px 10px; font-size:0.7rem; min-height:44px; display:inline-flex; align-items:center; }
       .page-size-ctrl { padding-bottom:8px; }
-      .pager-btns button { min-height:40px; padding:6px 14px; }
+      .page-size-ctrl select { min-height:44px; font-size:16px; }
+      .dl-range-inp { min-height:44px; }
+      .pager-btns button { min-height:44px; padding:6px 14px; }
 
       /* Modal: full-bleed sheet, and let the page behind it do the scrolling
          instead of a 70vh box inside a 100vh overlay. */
@@ -1013,6 +1115,7 @@ router.get("/", (req, res) => {
     :root[data-theme="light"] .filt-bar input,
     :root[data-theme="light"] .filt-bar select { background:#fff; border-color:#e0e4ea; color:#334155; }
     :root[data-theme="light"] .filt-bar label { color:#4b5769; }
+    :root[data-theme="light"] .th-sort:hover, :root[data-theme="light"] .th-sort.on { color:#1d4ed8; }
     :root[data-theme="light"] .btn-view     { background:#eff6ff; border-color:#bfdbfe; color:#1e40af; }
     :root[data-theme="light"] .btn-download { background:#eef2ff; border-color:#c7d2fe; color:#4338ca; }
     :root[data-theme="light"] .btn-delete   { background:#fef2f2; border-color:#fecaca; color:#b91c1c; }
@@ -1060,8 +1163,8 @@ ${buildSidebar('tradeLogs', false)}
         <option value="5">5</option>
         <option value="10">10</option>
         <option value="25">25</option>
-        <option value="50">50</option>
         <option value="100">100</option>
+        <option value="all">All</option>
       </select>
     </div>
   </div>
@@ -1069,14 +1172,18 @@ ${buildSidebar('tradeLogs', false)}
   <!-- ── FILES TAB ─────────────────────────────────────────────────── -->
   <div class="tab-pane active" id="pane-files">
     <div class="files-toolbar">
-      <label class="dl-range-lbl">From <input type="date" id="dlFrom" class="dl-range-inp"/></label>
-      <label class="dl-range-lbl">To <input type="date" id="dlTo" class="dl-range-inp"/></label>
+      <label class="dl-range-lbl" title="Filters the table below and the Download Everything export">From <input type="date" id="dlFrom" class="dl-range-inp" onchange="onListFilterChange('files')"/></label>
+      <label class="dl-range-lbl" title="Filters the table below and the Download Everything export">To <input type="date" id="dlTo" class="dl-range-inp" onchange="onListFilterChange('files')"/></label>
       <a class="btn btn-download btn-download-all" href="/trade-logs/download-everything" onclick="return onDownloadEverything(event)"
          title="Download every strategy's daily trade logs as one combined file (grouped by mode, oldest first). Leave the dates blank for all history, or pick a From/To range. Each line carries its own mode field.">⬇ Download Everything (all strategies)</a>
       <a class="btn btn-download btn-download-all" href="/trade-logs/download-everything?format=ai" onclick="return onDownloadEverything(event, 'ai')"
          title="Same data as an AI-friendly Markdown report: summary stats, a field legend, the settings that produced the trades, then per-strategy tables. Paste straight into an AI for analysis.">🤖 AI format</a>
     </div>
     <div class="mode-chips" id="filesChips"></div>
+    <div class="filt-bar">
+      <input id="filesQ" type="text" inputmode="search" placeholder="Search date, e.g. 2026-11" aria-label="Search trade files by date" oninput="onListFilterInput('files')"/>
+      <select id="filesSortSel" class="sort-mobile" aria-label="Sort trade files" onchange="onSortSelect('files', this.value)"></select>
+    </div>
     <div id="filesArea">Loading…</div>
   </div>
 
@@ -1090,6 +1197,12 @@ ${buildSidebar('tradeLogs', false)}
          title="Same skips as an AI-friendly Markdown report: per-gate counts, a field legend, then the rejections grouped by strategy. Paste into an AI to see why trades were blocked.">🤖 AI format</a>
     </div>
     <div class="mode-chips" id="skipsChips"></div>
+    <div class="filt-bar">
+      <input id="skipsQ" type="text" inputmode="search" placeholder="Search date or gate, e.g. vix" aria-label="Search skip files by date or gate" oninput="onListFilterInput('skips')"/>
+      <label class="dl-range-lbl">From <input type="date" id="skipsFrom" class="dl-range-inp" onchange="onListFilterChange('skips')"/></label>
+      <label class="dl-range-lbl">To <input type="date" id="skipsTo" class="dl-range-inp" onchange="onListFilterChange('skips')"/></label>
+      <select id="skipsSortSel" class="sort-mobile" aria-label="Sort skip files" onchange="onSortSelect('skips', this.value)"></select>
+    </div>
     <div id="skipsArea">Click the tab to load…</div>
   </div>
 
@@ -1107,6 +1220,8 @@ ${buildSidebar('tradeLogs', false)}
         <option value="delete">delete</option>
       </select>
       <label><input id="filtNoted" type="checkbox" onchange="onAuditFilterChange()"/> Checkpoints only (have note)</label>
+      <input id="filtQ" type="text" inputmode="search" placeholder="Search note, source, value" aria-label="Search settings changes" oninput="onListFilterInput('audit')"/>
+      <select id="auditSortSel" class="sort-mobile" aria-label="Sort settings changes" onchange="onSortSelect('audit', this.value)"></select>
       <span style="flex:1"></span>
       <span id="auditCount" style="font-size:0.66rem; color:var(--muted-1,#8ba1c2);"></span>
     </div>
@@ -1307,13 +1422,97 @@ ${buildSidebar('tradeLogs', false)}
   function enabledModes() { return MODE_LIST.filter(function(m){ return ENABLED_MODES[m.key] !== false; }); }
 
   // Page size is global across all paginated views, persisted in localStorage.
+  // 5 / 10 / 25 / 100, or 0 = "All" (sent to the server as pageSize=all).
+  var PAGE_SIZES = [5, 10, 25, 100];
   var _pageSize = (function(){
     try {
-      var v = parseInt(localStorage.getItem('tradeLogs_pageSize'), 10);
-      if (v === 5 || v === 10 || v === 25 || v === 50 || v === 100) return v;
+      var raw = localStorage.getItem('tradeLogs_pageSize');
+      if (raw === 'all') return 0;
+      var v = parseInt(raw, 10);
+      if (PAGE_SIZES.indexOf(v) !== -1) return v;
     } catch (_) {}
-    return 10;
+    return 5;
   })();
+  function psParam() { return _pageSize === 0 ? 'all' : String(_pageSize); }
+
+  // Server-side sort + search state per table kind. Every change resets to page 1.
+  var SORT_DEFS = {
+    files: [['date','IST Date','desc'], ['trades','Trades','desc'], ['size','Size','desc'], ['mtime','Modified','desc']],
+    skips: [['date','IST Date','desc'], ['skips','Skips','desc'], ['size','Size','desc'], ['mtime','Modified','desc']],
+    audit: [['ts','When','desc'], ['action','Action','asc'], ['key','Key','asc'], ['source','Source','asc']],
+  };
+  var _sort = { files: { key:'date', dir:'desc' }, skips: { key:'date', dir:'desc' }, audit: { key:'ts', dir:'desc' } };
+  var _filterTimer = {};
+
+  function sortDefaultDir(kind, key) {
+    var d = SORT_DEFS[kind].filter(function(x){ return x[0] === key; })[0];
+    return d ? d[2] : 'asc';
+  }
+  // Header cell whose button asks the server for a new sort order.
+  function thSort(kind, key, label) {
+    var s = _sort[kind], on = s.key === key;
+    var ind = on ? (s.dir === 'asc' ? '▲' : '▼') : '';
+    return '<th aria-sort="' + (on ? (s.dir === 'asc' ? 'ascending' : 'descending') : 'none') + '">' +
+      '<button type="button" class="th-sort' + (on ? ' on' : '') + '" onclick="setSort(\\'' + kind + '\\',\\'' + key + '\\')" title="Sort by ' + label + '">' +
+      label + '<span class="sort-ind">' + ind + '</span></button></th>';
+  }
+  // Mobile sort select (thead is hidden in card layout) mirrors the header state.
+  function syncSortSelect(kind) {
+    var el = document.getElementById(kind + 'SortSel');
+    if (!el) return;
+    if (!el.options.length) {
+      el.innerHTML = SORT_DEFS[kind].map(function(d){
+        return '<option value="' + d[0] + ':desc">Sort: ' + d[1] + ' ↓</option><option value="' + d[0] + ':asc">Sort: ' + d[1] + ' ↑</option>';
+      }).join('');
+    }
+    el.value = _sort[kind].key + ':' + _sort[kind].dir;
+  }
+  function sortQs(kind) { return '&sort=' + _sort[kind].key + '&dir=' + _sort[kind].dir; }
+  function resetPages(kind) {
+    if (kind === 'files') Object.keys(_filesPage).forEach(function(k){ _filesPage[k] = 1; });
+    else if (kind === 'skips') Object.keys(_skipsPage).forEach(function(k){ _skipsPage[k] = 1; });
+    else if (kind === 'audit') _auditPage = 1;
+  }
+  function reloadKind(kind) {
+    if (kind === 'files') loadFiles(); else if (kind === 'skips') loadSkips(); else loadAudit();
+  }
+  function setSort(kind, key) {
+    var s = _sort[kind];
+    if (s.key === key) s.dir = s.dir === 'asc' ? 'desc' : 'asc';
+    else { s.key = key; s.dir = sortDefaultDir(kind, key); }
+    syncSortSelect(kind);
+    resetPages(kind);
+    reloadKind(kind);
+  }
+  function onSortSelect(kind, val) {
+    var parts = String(val || '').split(':');
+    if (!parts[0]) return;
+    _sort[kind] = { key: parts[0], dir: parts[1] === 'asc' ? 'asc' : 'desc' };
+    resetPages(kind);
+    reloadKind(kind);
+  }
+  function onListFilterChange(kind) {
+    clearTimeout(_filterTimer[kind]);
+    resetPages(kind);
+    reloadKind(kind);
+  }
+  // Debounced so typing doesn't fire a request per keystroke.
+  function onListFilterInput(kind) {
+    clearTimeout(_filterTimer[kind]);
+    _filterTimer[kind] = setTimeout(function(){ resetPages(kind); reloadKind(kind); }, 250);
+  }
+  function listFilterQs(kind) {
+    var ids = kind === 'files' ? ['filesQ', 'dlFrom', 'dlTo'] : ['skipsQ', 'skipsFrom', 'skipsTo'];
+    var q = (document.getElementById(ids[0]) || {}).value || '';
+    var from = (document.getElementById(ids[1]) || {}).value || '';
+    var to = (document.getElementById(ids[2]) || {}).value || '';
+    var qs = '';
+    if (q.trim()) qs += '&q=' + encodeURIComponent(q.trim());
+    if (from) qs += '&from=' + encodeURIComponent(from);
+    if (to) qs += '&to=' + encodeURIComponent(to);
+    return qs;
+  }
+  function filtersActive(kind) { return listFilterQs(kind) !== ''; }
 
   // Per-section page state.
   var _filesPage  = { ema_rsi_st:1, ema_rsi_st_v2:1, bb_rsi:1, pa:1, orb:1, ema9vwap:1, trend_pb:1, trend_day_scalp:1, ha_scalp:1, prev_orb_scalp:1, rsi_pivot_st:1, simple930:1, early_bird:1 };
@@ -1456,7 +1655,8 @@ ${buildSidebar('tradeLogs', false)}
   // Initialise the page-size selector to the persisted value before any loads.
   function initPageSizeSelector() {
     var el = document.getElementById('pageSizeSelect');
-    if (el) el.value = String(_pageSize);
+    if (el) el.value = psParam();
+    ['files', 'skips', 'audit'].forEach(syncSortSelect);
   }
 
   // Build the download-everything URL from the optional From/To date inputs,
@@ -1475,10 +1675,11 @@ ${buildSidebar('tradeLogs', false)}
   }
 
   function onPageSizeChange() {
-    var v = parseInt(document.getElementById('pageSizeSelect').value, 10);
-    if (![5, 10, 25, 50, 100].includes(v)) v = 10;
+    var raw = document.getElementById('pageSizeSelect').value;
+    var v = raw === 'all' ? 0 : parseInt(raw, 10);
+    if (v !== 0 && PAGE_SIZES.indexOf(v) === -1) v = 5;
     _pageSize = v;
-    try { localStorage.setItem('tradeLogs_pageSize', String(v)); } catch (_) {}
+    try { localStorage.setItem('tradeLogs_pageSize', psParam()); } catch (_) {}
     // Reset every page state to 1 and reload the visible tab.
     Object.keys(_filesPage).forEach(function(k){ _filesPage[k] = 1; });
     Object.keys(_skipsPage).forEach(function(k){ _skipsPage[k] = 1; });
@@ -1515,7 +1716,9 @@ ${buildSidebar('tradeLogs', false)}
   }
 
   // Render a pagination footer. The "kind" arg decides which JS handler to invoke on click.
-  function pagerHtml(kind, modeKey, page, pageSize, total) {
+  // "All" (pageSize 0, or the server's all flag) shows the range with no buttons.
+  function pagerHtml(kind, modeKey, page, pageSize, total, all) {
+    if (all || !pageSize) pageSize = Math.max(1, total);
     var maxPage = Math.max(1, Math.ceil(total / pageSize));
     var p = Math.min(page, maxPage);
     var start = total === 0 ? 0 : (p - 1) * pageSize + 1;
@@ -1523,8 +1726,9 @@ ${buildSidebar('tradeLogs', false)}
     var modeArg = modeKey ? ("'" + modeKey + "'") : 'null';
     var prevDisabled = p <= 1 ? ' disabled' : '';
     var nextDisabled = p >= maxPage ? ' disabled' : '';
-    return '<div class="pager">' +
-      '<div class="pager-info">' + (total === 0 ? '0 rows' : ('Showing ' + start + '–' + end + ' of ' + total)) + '</div>' +
+    var info = '<div class="pager-info">' + (total === 0 ? '0 rows' : ('Showing ' + start + '–' + end + ' of ' + total)) + '</div>';
+    if (maxPage <= 1) return '<div class="pager">' + info + '</div>';
+    return '<div class="pager">' + info +
       '<div class="pager-btns">' +
         '<button onclick="goPage(\\'' + kind + '\\',' + modeArg + ',-1)"' + prevDisabled + '>‹ Prev</button>' +
         '<span class="pager-page">Page ' + p + ' / ' + maxPage + '</span>' +
@@ -1567,7 +1771,7 @@ ${buildSidebar('tradeLogs', false)}
 
   function loadFileSection(modeKey) {
     var page = _filesPage[modeKey] || 1;
-    var url = '/trade-logs/list?mode=' + modeKey + '&page=' + page + '&pageSize=' + _pageSize;
+    var url = '/trade-logs/list?mode=' + modeKey + '&page=' + page + '&pageSize=' + psParam() + sortQs('files') + listFilterQs('files');
     return fetch(url, { cache: 'no-store' })
       .then(function(r){ return r.json(); })
       .then(function(d){
@@ -1578,8 +1782,9 @@ ${buildSidebar('tradeLogs', false)}
         _filesPage[modeKey] = d.page || 1;
         var m = MODE_LIST.find(function(x){ return x.key === modeKey; });
         document.getElementById('filesSection-' + modeKey).innerHTML = renderFileSectionHTML(m, d);
-        // Keep the chip count for this mode honest after a delete/refresh.
-        var nFiles = d.total || 0;
+        // Keep the chip count for this mode honest after a delete/refresh
+        // (the whole mode, not the filtered subset).
+        var nFiles = d.unfilteredTotal != null ? d.unfilteredTotal : (d.total || 0);
         if (_counts.files[modeKey] !== nFiles) { _counts.files[modeKey] = nFiles; renderChips('files'); }
         var fb = document.getElementById('filesBadge');
         if (fb) fb.textContent = sumCounts('files');
@@ -1594,8 +1799,9 @@ ${buildSidebar('tradeLogs', false)}
     var total = d.total || 0;
     var totalTrades = rows.reduce(function(s,r){ return s + (r.trades || 0); }, 0);
     var bodyHtml = rows.length === 0
-      ? '<div class="empty">No JSONL files yet for ' + m.label + '.</div>'
-      : '<table class="log-table"><thead><tr><th>IST Date</th><th>Trades</th><th>Size</th><th>Modified (IST)</th><th></th></tr></thead><tbody>' +
+      ? '<div class="empty">' + (filtersActive('files') ? 'No ' + m.label + ' files match the filter.' : 'No JSONL files yet for ' + m.label + '.') + '</div>'
+      : '<table class="log-table" data-own-pager><thead><tr>' + thSort('files','date','IST Date') + thSort('files','trades','Trades') +
+        thSort('files','size','Size') + thSort('files','mtime','Modified (IST)') + '<th></th></tr></thead><tbody>' +
         rows.map(function(r){
           var ckBadge = r.checkpoints > 0
             ? '<span class="badge-ck" title="' + r.checkpoints + ' checkpoint marker(s) in this file">🔖 ' + r.checkpoints + '</span>'
@@ -1628,7 +1834,7 @@ ${buildSidebar('tradeLogs', false)}
         '</div>' +
       '</div>' +
       bodyHtml +
-      (total > _pageSize ? pagerHtml('files', m.key, d.page, d.pageSize, total) : '');
+      (total > 0 ? pagerHtml('files', m.key, d.page, d.pageSize, total, d.all) : '');
   }
 
   function viewFile(mode, date) {
@@ -1643,8 +1849,8 @@ ${buildSidebar('tradeLogs', false)}
     if (!_view.mode || !_view.date) return;
     _view.pageSize = _pageSize;
     var url = _view.kind === 'skips'
-      ? '/trade-logs/skips/view?mode=' + _view.mode + '&date=' + encodeURIComponent(_view.date) + '&page=' + _view.page + '&pageSize=' + _view.pageSize
-      : '/trade-logs/view?mode=' + _view.mode + '&date=' + encodeURIComponent(_view.date) + '&page=' + _view.page + '&pageSize=' + _view.pageSize;
+      ? '/trade-logs/skips/view?mode=' + _view.mode + '&date=' + encodeURIComponent(_view.date) + '&page=' + _view.page + '&pageSize=' + psParam()
+      : '/trade-logs/view?mode=' + _view.mode + '&date=' + encodeURIComponent(_view.date) + '&page=' + _view.page + '&pageSize=' + psParam();
     document.getElementById('tvBody').innerHTML = 'Loading…';
     fetch(url, { cache: 'no-store' })
       .then(function(r){ return r.json(); })
@@ -1653,6 +1859,7 @@ ${buildSidebar('tradeLogs', false)}
         var items = _view.kind === 'skips' ? d.skips : d.trades;
         _view.total = d.total || 0;
         _view.page = d.page || 1;
+        _view.pageSize = d.pageSize || _view.total;
         if (!items || items.length === 0) { document.getElementById('tvBody').innerHTML = '<div class="empty">Empty file.</div>'; return; }
         var startIdx = (_view.page - 1) * _view.pageSize;
         var html;
@@ -1675,7 +1882,7 @@ ${buildSidebar('tradeLogs', false)}
             return '<div style="margin-bottom:9px;"><div style="font-size:0.66rem;color:var(--muted-1,#8ba1c2);margin-bottom:3px;">' + label + (t.loggedAt ? ' · ' + escHtml(t.loggedAt) : '') + '</div><pre>' + escHtml(JSON.stringify(t, null, 2)) + '</pre></div>';
           }).join('');
         }
-        html += pagerHtml('view', null, _view.page, _view.pageSize, _view.total);
+        html += pagerHtml('view', null, _view.page, _view.pageSize, _view.total, d.all);
         document.getElementById('tvBody').innerHTML = html;
       })
       .catch(function(){ document.getElementById('tvBody').innerHTML = '<div class="empty">Network error.</div>'; });
@@ -1748,7 +1955,7 @@ ${buildSidebar('tradeLogs', false)}
 
   function loadSkipSection(modeKey) {
     var page = _skipsPage[modeKey] || 1;
-    var url = '/trade-logs/skips/list?mode=' + modeKey + '&page=' + page + '&pageSize=' + _pageSize;
+    var url = '/trade-logs/skips/list?mode=' + modeKey + '&page=' + page + '&pageSize=' + psParam() + sortQs('skips') + listFilterQs('skips');
     return fetch(url, { cache: 'no-store' })
       .then(function(r){ return r.json(); })
       .then(function(d){
@@ -1759,7 +1966,7 @@ ${buildSidebar('tradeLogs', false)}
         _skipsPage[modeKey] = d.page || 1;
         var m = MODE_LIST.find(function(x){ return x.key === modeKey; });
         document.getElementById('skipsSection-' + modeKey).innerHTML = renderSkipSectionHTML(m, d);
-        var nSkips = d.total || 0;
+        var nSkips = d.unfilteredTotal != null ? d.unfilteredTotal : (d.total || 0);
         if (_counts.skips[modeKey] !== nSkips) { _counts.skips[modeKey] = nSkips; renderChips('skips'); }
         var sb = document.getElementById('skipsBadge');
         if (sb) sb.textContent = sumCounts('skips');
@@ -1774,8 +1981,9 @@ ${buildSidebar('tradeLogs', false)}
     var total = d.total || 0;
     var totalSkips = rows.reduce(function(s,r){ return s + (r.total || 0); }, 0);
     var bodyHtml = rows.length === 0
-      ? '<div class="empty">No skip files yet for ' + m.label + '.</div>'
-      : '<table class="log-table"><thead><tr><th>IST Date</th><th>Skips</th><th>Top Reasons</th><th>Size</th><th>Modified (IST)</th><th></th></tr></thead><tbody>' +
+      ? '<div class="empty">' + (filtersActive('skips') ? 'No ' + m.label + ' skip files match the filter.' : 'No skip files yet for ' + m.label + '.') + '</div>'
+      : '<table class="log-table" data-own-pager><thead><tr>' + thSort('skips','date','IST Date') + thSort('skips','skips','Skips') +
+        '<th>Top Reasons</th>' + thSort('skips','size','Size') + thSort('skips','mtime','Modified (IST)') + '<th></th></tr></thead><tbody>' +
         rows.map(function(r){
           var gates = Object.keys(r.byGate || {}).map(function(g){ return [g, r.byGate[g]]; });
           gates.sort(function(a,b){ return b[1] - a[1]; });
@@ -1810,7 +2018,7 @@ ${buildSidebar('tradeLogs', false)}
         '</div>' +
       '</div>' +
       bodyHtml +
-      (total > _pageSize ? pagerHtml('skips', m.key, d.page, d.pageSize, total) : '');
+      (total > 0 ? pagerHtml('skips', m.key, d.page, d.pageSize, total, d.all) : '');
   }
 
   function viewSkipFile(mode, date) {
@@ -1868,13 +2076,15 @@ ${buildSidebar('tradeLogs', false)}
 
   // ── AUDIT tab ───────────────────────────────────────────────────────
   // Filter changes reset the page back to 1 (server filters, so this is correct).
-  function onAuditFilterChange() { _auditPage = 1; loadAudit(); }
+  function onAuditFilterChange() { clearTimeout(_filterTimer.audit); _auditPage = 1; loadAudit(); }
 
   function loadAudit() {
     var fk = (document.getElementById('filtKey').value || '').trim().toUpperCase();
     var fa = document.getElementById('filtAction').value;
     var fn = document.getElementById('filtNoted').checked;
-    var qs = 'page=' + _auditPage + '&pageSize=' + _pageSize;
+    var fq = (document.getElementById('filtQ').value || '').trim();
+    var qs = 'page=' + _auditPage + '&pageSize=' + psParam() + sortQs('audit');
+    if (fq) qs += '&q=' + encodeURIComponent(fq);
     if (fk) qs += '&key=' + encodeURIComponent(fk);
     if (fa) qs += '&action=' + encodeURIComponent(fa);
     if (fn) qs += '&noted=1';
@@ -1886,7 +2096,7 @@ ${buildSidebar('tradeLogs', false)}
         var entries = d.entries || [];
         var total = d.total || 0;
         var page = d.page || 1;
-        var pageSize = d.pageSize || _pageSize;
+        var pageSize = d.pageSize || total || 1;
         _auditPage = page;
         document.getElementById('auditBadge').textContent = total;
         document.getElementById('auditCount').textContent =
@@ -1905,8 +2115,9 @@ ${buildSidebar('tradeLogs', false)}
           if (s.length > 60) return '<span title="' + escHtml(s) + '">' + escHtml(s.slice(0, 60)) + '…</span>';
           return escHtml(s);
         };
-        var html = '<table class="log-table"><thead><tr>' +
-          '<th>When (IST)</th><th>Action</th><th>Key</th><th>From</th><th>To</th><th>Source</th><th>Note</th><th></th>' +
+        var html = '<table class="log-table" data-own-pager><thead><tr>' +
+          thSort('audit','ts','When (IST)') + thSort('audit','action','Action') + thSort('audit','key','Key') +
+          '<th>From</th><th>To</th>' + thSort('audit','source','Source') + '<th>Note</th><th></th>' +
           '</tr></thead><tbody>' +
           entries.map(function(e){
             var hasNote = e.note && String(e.note).trim();
@@ -1929,7 +2140,7 @@ ${buildSidebar('tradeLogs', false)}
             '</tr>';
           }).join('') +
           '</tbody></table>' +
-          (total > pageSize ? pagerHtml('audit', null, page, pageSize, total) : '');
+          pagerHtml('audit', null, page, pageSize, total, d.all);
         document.getElementById('auditArea').innerHTML = html;
       })
       .catch(function(){ document.getElementById('auditArea').innerHTML = '<div class="empty">Cannot reach server.</div>'; });

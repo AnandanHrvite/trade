@@ -33,7 +33,7 @@ const { fetchCandlesCachedBT } = require("../services/backtestEngine");
 const vixFilter = require("../services/vixFilter");
 const { faviconLink } = require("../utils/sharedNav");
 const { getCharges } = require("../utils/charges");
-const { renderBacktestResults, computeBacktestStats } = require("../utils/backtestUI");
+const { renderBacktestResults, computeBacktestStats, backtestTradesHandler } = require("../utils/backtestUI");
 const { saveResult } = require("../utils/resultStore");
 const { isExpiryDate } = require("../utils/nseHolidays");
 const backtestJobs = require("../utils/backtestJobManager");
@@ -481,6 +481,9 @@ async function runOrbBacktest(allCandles, expirySet, vixCandles = [], market = n
 
 // /idle is polled by /all-backtest to detect when the synchronous backtest finishes.
 // Poll endpoint for the progress page (mirrors EMA_RSI_ST backtest).
+// One filtered/sorted page of a rendered run's trade table (see backtestUI.js).
+router.get("/trades", backtestTradesHandler);
+
 router.get("/status", (req, res) => {
   const job = backtestJobs.getJob(req.query.jobId);
   if (!job) return res.json({ status: "not_found" });
