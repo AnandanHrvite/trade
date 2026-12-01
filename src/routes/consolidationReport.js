@@ -224,6 +224,9 @@ router.get("/", async (req, res) => {
     const toDate   = istTodayCR();
     ({ map: vixByDate, note: vixNote } = await loadVixByDate(fromDate, toDate));
   }
+  // Per-day NIFTY trend from utils/trendRecorder's day logs (NIFTY table only).
+  let trendDays = {};
+  try { trendDays = require("../utils/trendRecorder").summarizeDays(); } catch (_) {}
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -466,6 +469,7 @@ ${multiSelectJS()}
 const ALL = ${JSON.stringify(trades)};
 const VIX_BY_DATE = ${JSON.stringify(vixByDate)};   // { 'YYYY-MM-DD': vixClose } from Fyers
 const VIX_NOTE    = ${JSON.stringify(vixNote)};     // why the VIX column is empty, if it is
+const TREND_DAYS  = ${JSON.stringify(trendDays).replace(/</g, "\\u003c")}; // { 'YYYY-MM-DD': NIFTY trend summary }
 const MODES = ${JSON.stringify(enabled.map(s => s.mode))};
 const MODE_LABEL = ${JSON.stringify(Object.fromEntries(enabled.map(s => [s.mode, s.label])))};
 const HIST_PATH  = ${JSON.stringify(PAPER_HISTORY_PATH)};   // mode → paper history page
@@ -480,6 +484,18 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;',
 function inr2(n){ return (n<0?'-':'')+'₹'+Math.abs(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function inr(n){ const v=Math.round(n); return (v<0?'-':'')+'₹'+Math.abs(v).toLocaleString('en-IN'); }
 function pc(n){ return n>=0?'#10b981':'#ef4444'; }
+// NIFTY trend of a day: the trend it spent most 5-min candles in, then the close.
+const TREND_WORD  = { BULLISH:'Bullish ▲', BEARISH:'Bearish ▼', SIDEWAYS:'Sideways ◆', MIXED:'Mixed ◆' };
+const TREND_COLOR = { BULLISH:'#10b981', BEARISH:'#ef4444', SIDEWAYS:'#ca8a04', MIXED:'#ca8a04' };
+function fmtTrend(day){
+  const s=TREND_DAYS[day];
+  if(!s) return '<span class="muted">—</span>';
+  const order=Object.keys(s.mix).sort((a,b)=>s.mix[b]-s.mix[a]);
+  const top=order[0], w=k=>TREND_WORD[k]||k;
+  const tip=order.map(k=>w(k)+' '+s.mix[k]+'%').join(', ')+'\\n'+s.timeline.map(x=>x.asOf+' '+w(x.trend)).join(' → ');
+  return '<span title="'+esc(tip)+'"><span style="color:'+(TREND_COLOR[top]||'inherit')+';font-weight:600">'+esc(w(top))+' '+s.mix[top]+'%</span>'
+    +'<br><span class="cnt">close '+esc(w(s.last.trend))+' · ADX '+s.last.adx+' · '+s.flips+' flip'+(s.flips===1?'':'s')+'</span></span>';
+}
 function fmtVix(n){ return (n==null)?'<span class="muted">—</span>':n.toFixed(2); }
 
 // 'YYYY-MM-DD' → "Tue, 14 Jul 2026"  (matches the Telegram day-report header)
@@ -575,7 +591,7 @@ function byDay(arr){
   return [...m.values()].sort((a,b)=>b.date.localeCompare(a.date)); // newest day first
 }
 
-function dayTable(title, gModes, gArr, showVix){
+function dayTable(title, gModes, gArr, showVix, showTrend){
   const days = byDay(gArr);
   const hasLinks = gArr.some(t => t.book==='paper' && HIST_PATH[t.mode]);
   const keptArr = gArr.filter(t => !SKIP.has(t.date));
@@ -610,7 +626,7 @@ function dayTable(title, gModes, gArr, showVix){
   };
   const tradesTh = ' title="Trades taken · winners · losers · share of trades that won">Trades · W / L · Win %</th>';
 
-  let thead='<tr><th class="skip-col fz fz-skip"'+span+' title="Tick a day to leave it out of the totals">Skip</th><th class="fz fz-date"'+span+'>Date</th>'+(showVix?'<th'+span+'>VIX</th>':'');
+  let thead='<tr><th class="skip-col fz fz-skip"'+span+' title="Tick a day to leave it out of the totals">Skip</th><th class="fz fz-date"'+span+'>Date</th>'+(showVix?'<th'+span+'>VIX</th>':'')+(showTrend?'<th'+span+' title="NIFTY 50 trend on 5-min candles (SuperTrend, EMA 9/21, +DI/−DI, day open; ADX under 20 = sideways). Hover a cell for the timeline.">NIFTY Trend</th>':'');
   if(grouped){
     for(let i=0;i<gModes.length;){
       const grp=COL_GROUP[gModes[i]]||''; let n=0;
@@ -632,7 +648,7 @@ function dayTable(title, gModes, gArr, showVix){
     const off = SKIP.has(g.date);
     let row='<td class="skip-col fz fz-skip"><label><input type="checkbox" data-skip="'+esc(g.date)+'"'+(off?' checked':'')
       +' aria-label="Skip '+esc(prettyDate(g.date))+'"/></label></td>'
-      +'<td class="fz fz-date"><span class="fzc">'+esc(prettyDate(g.date))+'</span></td>'+(showVix?'<td>'+fmtVix(dayVix)+'</td>':'');
+      +'<td class="fz fz-date"><span class="fzc">'+esc(prettyDate(g.date))+'</span></td>'+(showVix?'<td>'+fmtVix(dayVix)+'</td>':'')+(showTrend?'<td>'+fmtTrend(g.date)+'</td>':'');
     for(const mo of gModes){
       const c=g.modes[mo];
       if(!c || !c.n){ row+='<td class="muted'+(firstOf[mo]?' grp-first':'')+'">—</td>'; continue; }
@@ -655,7 +671,7 @@ function dayTable(title, gModes, gArr, showVix){
   // totals footer — VIX averaged across this table's kept days that have a reading
   const vixVals = days.filter(g=>!SKIP.has(g.date)).map(g => VIX_BY_DATE[g.date]).filter(v => v != null);
   const avgVix  = vixVals.length ? vixVals.reduce((s,v)=>s+v,0)/vixVals.length : null;
-  let foot='<tr><td class="skip-col fz fz-skip"></td><td class="fz fz-date"><b>TOTAL</b></td>'+(showVix?'<td>'+fmtVix(avgVix)+'</td>':'');
+  let foot='<tr><td class="skip-col fz fz-skip"></td><td class="fz fz-date"><b>TOTAL</b></td>'+(showVix?'<td>'+fmtVix(avgVix)+'</td>':'')+(showTrend?'<td></td>':'');
   for(const mo of gModes){
     const c=totByMode[mo];
     if(!c || !c.n){ foot+='<td class="muted'+(firstOf[mo]?' grp-first':'')+'">—</td>'; continue; }
@@ -754,7 +770,7 @@ function render(){
   for(const G of GROUPS){
     const gModes = activeModes.filter(m => GROUP_OF[m]===G);
     if(!gModes.length) continue;
-    h += dayTable(G, gModes, arr.filter(t => GROUP_OF[t.mode]===G), true);
+    h += dayTable(G, gModes, arr.filter(t => GROUP_OF[t.mode]===G), true, G==='NIFTY');
   }
   h+='<div class="skip-note">Tick <b>Skip</b> to leave a day out of the cards and the TOTAL rows — the trade files are not touched, and the choice stays in this browser.'
     +(nSkipped?'<button type="button" id="clearSkip">Clear '+nSkipped+' skipped</button>':'')+'</div>';

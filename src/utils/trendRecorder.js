@@ -9,6 +9,11 @@
  * A change of verdict is also console.logged (→ /logs). Read-only observer:
  * never touches the tick socket, orders or any strategy.
  *
+ * Backfill: once per day (after boot, retried every 10 min until Fyers is
+ * logged in) it re-computes every closed candle of the latest session from
+ * Fyers history and fills in the candles missing from the file — so a restart
+ * or a deploy mid-day (or after the close) leaves no gap.
+ *
  * summarizeDays() rolls each day file into { last, mix, flips, timeline } for
  * the Consolidation daily table.
  * ─────────────────────────────────────────────────────────────────────────────
@@ -20,7 +25,10 @@ const path = require("path");
 const DIR = path.join(require("os").homedir(), "trading-data", "trend");
 const POLL_MS = 60000;
 
+const BACKFILL_RETRY_MS = 10 * 60000;
+
 let _lastKey = null, _lastTrend = null, _timer = null;
+let _bfDoneFor = null, _bfTriedAt = 0;
 
 const fileFor = (day) => path.join(DIR, day + ".jsonl");
 
@@ -38,6 +46,12 @@ function _inSession(now = new Date()) {
   return d >= 1 && d <= 5 && m >= 9 * 60 + 15 && m <= 15 * 60 + 35;
 }
 
+const _row = (t) => ({
+  day: t.day, asOf: t.asOf, trend: t.trend, strength: t.strength, score: t.score,
+  adx: t.adx, close: t.close,
+  checks: (t.checks || []).map((c) => ({ name: c.name, vote: c.vote, detail: c.detail })),
+});
+
 /** Appends `t` (a successful getTrend() result) if its candle isn't logged yet. */
 function record(t) {
   if (!t || !t.success || t.stale || !t.day || !t.asOf) return false;
@@ -50,11 +64,7 @@ function record(t) {
     _lastTrend = prev ? prev.trend : null;
     if (prev && prev.asOf === t.asOf) { _lastKey = key; return false; }
   }
-  const row = {
-    day: t.day, asOf: t.asOf, trend: t.trend, strength: t.strength, score: t.score,
-    adx: t.adx, close: t.close,
-    checks: (t.checks || []).map((c) => ({ name: c.name, vote: c.vote, detail: c.detail })),
-  };
+  const row = _row(t);
   fs.mkdirSync(DIR, { recursive: true });
   fs.appendFileSync(fileFor(t.day), JSON.stringify(row) + "\n");
   _lastKey = key;
@@ -65,10 +75,44 @@ function record(t) {
   return true;
 }
 
+/** Fills the latest session's missing candles from Fyers history. true = ran. */
+async function backfill() {
+  if (!process.env.ACCESS_TOKEN) return false;
+  const MT = require("./marketTrend");
+  const closed = await MT.fetchClosed();
+  if (closed.length < 40) return false;
+  const day = MT.istDate(closed[closed.length - 1].time);
+  const have = _readDay(day);
+  const byAsOf = new Map(have.map((r) => [r.asOf, r]));
+  let added = 0;
+  for (let i = 0; i < closed.length; i++) {
+    if (MT.istDate(closed[i].time) !== day) continue;
+    const t = MT.evaluate(closed.slice(0, i + 1));
+    if (!t.success || byAsOf.has(t.asOf)) continue;
+    byAsOf.set(t.asOf, _row(t));
+    added++;
+  }
+  if (added) {
+    const rows = [...byAsOf.values()].sort((a, b) => a.asOf.localeCompare(b.asOf));
+    fs.mkdirSync(DIR, { recursive: true });
+    fs.writeFileSync(fileFor(day), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    _lastKey = null; // record() re-reads the file
+    console.log(`[trend] backfilled ${added} candle(s) for ${day} from Fyers history`);
+  }
+  return true;
+}
+
 async function _tick() {
-  if (!_inSession()) return;
-  try { record(await require("./marketTrend").getTrend()); }
-  catch (err) { console.warn(`[trend] record failed: ${err.message}`); }
+  if (_inSession()) {
+    try { record(await require("./marketTrend").getTrend()); }
+    catch (err) { console.warn(`[trend] record failed: ${err.message}`); }
+  }
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  if (_bfDoneFor !== today && Date.now() - _bfTriedAt >= BACKFILL_RETRY_MS) {
+    _bfTriedAt = Date.now();
+    try { if (await backfill()) _bfDoneFor = today; }
+    catch (err) { console.warn(`[trend] backfill failed: ${err.message}`); }
+  }
 }
 
 function start() {
@@ -109,4 +153,4 @@ function summarizeDays() {
   return out;
 }
 
-module.exports = { start, record, summarize, summarizeDays, DIR };
+module.exports = { start, record, backfill, summarize, summarizeDays, DIR };

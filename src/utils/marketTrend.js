@@ -70,6 +70,17 @@ function evaluate(closed) {
   };
 }
 
+/** Closed 5-min NIFTY candles for the last ~6 days (oldest first). */
+async function fetchClosed() {
+  const { fetchCandles } = require("../services/backtestEngine");
+  const { fetchCandlesCached } = require("./candleCache");
+  const from = istDate(Date.now() / 1000 - 6 * 86400);
+  const to = istDate(Date.now() / 1000);
+  const all = (await fetchCandlesCached(SYMBOL, String(TF_MIN), from, to, fetchCandles)) || [];
+  const now = Date.now() / 1000;
+  return all.filter((k) => k.time + TF_MIN * 60 <= now);
+}
+
 async function getTrend() {
   if (_cache && Date.now() - _at < TTL_MS) return _cache;
   if (!process.env.ACCESS_TOKEN) {
@@ -78,13 +89,7 @@ async function getTrend() {
   if (_inflight) return _inflight;
   _inflight = (async () => {
     try {
-      const { fetchCandles } = require("../services/backtestEngine");
-      const { fetchCandlesCached } = require("./candleCache");
-      const from = istDate(Date.now() / 1000 - 6 * 86400);
-      const to = istDate(Date.now() / 1000);
-      const all = (await fetchCandlesCached(SYMBOL, String(TF_MIN), from, to, fetchCandles)) || [];
-      const now = Date.now() / 1000;
-      const out = evaluate(all.filter((k) => k.time + TF_MIN * 60 <= now));
+      const out = evaluate(await fetchClosed());
       if (!out.success) throw new Error(out.error);
       _cache = out; _at = Date.now();
       return out;
@@ -98,4 +103,4 @@ async function getTrend() {
   return _inflight;
 }
 
-module.exports = { getTrend, evaluate };
+module.exports = { getTrend, evaluate, fetchClosed, istDate };
