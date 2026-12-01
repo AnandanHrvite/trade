@@ -92,7 +92,7 @@ router.get("/", (req, res) => {
     ${modalCSS()}
 
     /* ── Page body ─────────────────────────────────────────── */
-    .page { padding:24px 28px 60px; max-width:1100px; }
+    .page { padding:24px 28px 60px; }
 
     /* ── Breadcrumb ─────────────────────────────────────────── */
     .breadcrumb { display:flex; align-items:center; gap:6px; font-size:0.68rem; font-weight:600; margin-bottom:6px; }

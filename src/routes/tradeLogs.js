@@ -807,7 +807,7 @@ router.get("/", (req, res) => {
     body { font-family:'IBM Plex Sans',sans-serif; background:#080c14; color:#c8d8f0; }
     ${sidebarCSS()}
     ${modalCSS()}
-    .page { padding:22px 28px 80px; max-width:1240px; }
+    .page { padding:22px 28px 80px; }
     h1 { font-size:1.05rem; color:#60a5fa; font-weight:600; margin-bottom:4px; }
     .sub { font-size:0.72rem; color:var(--muted-1,#8ba1c2); margin-bottom:18px; }
     .tabs-row { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; border-bottom:1px solid #1a2236; margin-bottom:14px; flex-wrap:wrap; }
@@ -857,7 +857,7 @@ router.get("/", (req, res) => {
     /* Strategy chip bar — shows ONE strategy's table at a time so the page
        stops being a 9-section scroll. Sticky so switching never needs a scroll
        back up. Horizontally scrollable on phones. */
-    .mode-chips { position:sticky; top:var(--chips-top,0px); z-index:20; display:flex; gap:7px; align-items:center; margin-bottom:12px; padding:8px 0; background:#080c14; overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:thin; }
+    .mode-chips { position:sticky; top:var(--chips-top,0px); z-index:20; display:flex; gap:7px; align-items:center; margin-bottom:12px; padding:8px 0; background:#080c14; flex-wrap:wrap; }
     .mode-chip { flex:0 0 auto; display:inline-flex; align-items:center; gap:6px; min-height:34px; padding:6px 12px; font-size:0.68rem; font-weight:600; letter-spacing:0.4px; text-transform:uppercase; background:#0a1018; border:1px solid #1a2236; border-radius:999px; color:var(--muted-1,#8ba1c2); cursor:pointer; font-family:inherit; white-space:nowrap; }
     .mode-chip:hover { border-color:#2a3f5f; }
     .mode-chip.active { background:#0e1a2e; border-color:#2d5b96; color:#dbeafe; }
@@ -877,7 +877,7 @@ router.get("/", (req, res) => {
     .btn-restore  { background:#07140a; border-color:#14401f; color:#34d399; }
     .btn:hover { filter:brightness(1.2); }
     .actions { display:flex; gap:5px; }
-    .files-toolbar { display:flex; justify-content:flex-end; align-items:center; gap:10px; margin-bottom:14px; }
+    .files-toolbar { display:flex; justify-content:flex-end; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap; }
     .dl-range-lbl { font-size:0.68rem; color:var(--muted-1,#8ba1c2); display:flex; align-items:center; gap:5px; }
     .dl-range-inp { font-size:0.68rem; padding:4px 6px; border:1px solid #cfe0f4; border-radius:5px; background:#fff; color:#1d3a5f; }
     .btn-download-all { font-size:0.72rem; padding:7px 14px; }

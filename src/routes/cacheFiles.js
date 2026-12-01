@@ -559,7 +559,7 @@ router.get("/", (req, res) => {
     body { font-family:'IBM Plex Sans',sans-serif; background:#080c14; color:#c8d8f0; }
     ${sidebarCSS()}
     ${modalCSS()}
-    .page { padding:22px 28px 80px; max-width:1240px; }
+    .page { padding:22px 28px 80px; }
     .sub { font-size:0.72rem; color:var(--muted-1,#8ba1c2); margin-bottom:14px; }
     .sub code { background:#0d1320; padding:1px 5px; border-radius:3px; color:#94a3b8; }
     .overview { display:flex; align-items:center; justify-content:space-between; gap:12px; border-bottom:1px solid #1a2236; margin-bottom:14px; padding-bottom:10px; flex-wrap:wrap; }
