@@ -1287,6 +1287,7 @@ module.exports = {
   underlyingOf,                // "BANKNIFTY" → the resolved per-index config row
   listUnderlyings,             // every index the app knows, for the Settings UI
   isUnderlyingEnabled,         // false for SAIL while SAIL_VWAP_ST is switched off
+  hasRunningPair: _runningPairOn, // true while any enabled strategy trades this index
   UNDERLYING_DEFS,             // static table (env key names) — Settings reads this
   STOCK_DEFS,                  // one line per stock — its UNDERLYING_DEFS row is built from it
 };

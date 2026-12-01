@@ -83,8 +83,12 @@ function underlyingKeys() {
   try {
     const inst = require("../config/instrument");
     // A strategy-gated underlying (SAIL) is checked only while its strategy is on.
+    // Every index but NIFTY (the home market) is checked only while a strategy on
+    // it is switched on — otherwise its option-chain probes burn the Fyers rate
+    // limit for a market nothing trades.
     const keys = Object.keys(inst.UNDERLYING_DEFS || {})
-      .filter((k) => !inst.isUnderlyingEnabled || inst.isUnderlyingEnabled(k));
+      .filter((k) => !inst.isUnderlyingEnabled || inst.isUnderlyingEnabled(k))
+      .filter((k) => k === "NIFTY" || !inst.hasRunningPair || inst.hasRunningPair(k));
     if (keys.length) return keys;
   } catch (_) { /* fall through */ }
   return ["NIFTY", "BANKNIFTY"];
