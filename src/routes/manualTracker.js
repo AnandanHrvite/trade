@@ -7,7 +7,8 @@
  *   3. Bot reads open NIFTY position from Zerodha (symbol, qty, avg price)
  *   4. Fetches candles + runs the EMA_RSI_ST strategy → initial SL = previous-candle low/high
  *      (fixed-points fallback when no live signal)
- *   5. Polls NIFTY spot every 1 second via Fyers REST
+ *   5. Checks NIFTY spot every 1 second — the shared socket's last tick when it
+ *      is ≤10 s old, else one Fyers REST quote (freshSpot)
  *   6. Trails SL the same way as paper/live: tighten to each completed candle's
  *      low (CE) / high (PE), plus breakeven (SL → entry after +BREAKEVEN_PTS)
  *   7. Sends Telegram alert when SL is hit
@@ -16,7 +17,6 @@
 
 const express = require("express");
 const router  = express.Router();
-const fyers   = require("../config/fyers");
 const { sendTelegram } = require("../utils/notify");
 const { buildSidebar, sidebarCSS, toastJS, faviconLink, modalCSS, modalJS } = require("../utils/sharedNav");
 
@@ -60,16 +60,47 @@ function tlog(msg) {
   if (tracker.log.length > 500) tracker.log.shift();
 }
 
+// ── Spot source: ride along on the shared tick feed, REST only when stale ────
+// A 1 s REST poll was 60 Fyers quote calls a minute — above the app's whole data
+// budget, so a tracked position starved every strategy's broker calls. The
+// shared socket already streams NIFTY all session; read its last tick and fall
+// back to a quote only when that tick is >10 s old (feed down / not running).
+const SPOT_SYM    = "NSE:NIFTY50-INDEX";
+const CALLBACK_ID = "manual-tracker:" + SPOT_SYM;
+const _tick = { price: null, at: null };
+let _cbRegistered = false;
+
+function _sockMgr() {
+  try { return require("../utils/socketManager"); } catch (_) { return null; }
+}
+// Observer only: never makes the feed subscribe or start. Re-asserted every
+// tick (idempotent) because socketManager.stop() clears all callbacks.
+function _ensureTickCallback() {
+  const sm = _sockMgr();
+  if (!sm || typeof sm.addCallback !== "function") return;
+  const subs = typeof sm.spotSymbols === "function" ? sm.spotSymbols() : [];
+  if (!subs.includes(SPOT_SYM)) return;
+  _cbRegistered = true;
+  sm.addCallback(CALLBACK_ID, (t) => {
+    const px = t && Number(t.ltp);
+    if (Number.isFinite(px) && px > 0) { _tick.price = px; _tick.at = Date.now(); }
+  }, null, SPOT_SYM);
+}
+function _dropTickCallback() {
+  if (!_cbRegistered) return;
+  _cbRegistered = false;
+  _tick.price = null; _tick.at = null;
+  const sm = _sockMgr();
+  try { if (sm) sm.removeCallback(CALLBACK_ID); } catch (_) {}
+}
+
 async function fetchSpot() {
-  try {
-    const r = await fyers.getQuotes(["NSE:NIFTY50-INDEX"]);
-    if (r.s === "ok" && r.d && r.d.length > 0) {
-      const v = r.d[0].v || r.d[0];
-      const ltp = v.lp || v.ltp || v.last_price;
-      if (ltp && ltp > 0) return parseFloat(ltp);
-    }
-  } catch (_) {}
-  return null;
+  _ensureTickCallback();
+  const { freshSpot } = require("../utils/freshSpot");
+  const r = await freshSpot({ tickPrice: _tick.price, tickAt: _tick.at });
+  // Only a fresh tick or a fresh quote may drive the SL alert — a stale tick
+  // is skipped, exactly as a failed quote was before.
+  return (r.source === "tick" || r.source === "quote") ? parseFloat(r.spot) : null;
 }
 
 async function computeSLFromSAR(side) {
@@ -172,10 +203,11 @@ function startTracking() {
     tracker.pollTimer = setTimeout(async () => { await trackerTick(); next(); }, 1000);
   }
   trackerTick().then(next).catch(next);
-  tlog("📡 Tracking started — polling NIFTY every 1s");
+  tlog("📡 Tracking started — checking NIFTY every 1s (socket tick, REST if stale)");
 }
 function stopTracking() {
   tracker._active = false;
+  _dropTickCallback();
   if (tracker.pollTimer) clearTimeout(tracker.pollTimer);
   tracker.pollTimer = null; tracker.pollBusy = false;
 }
