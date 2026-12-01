@@ -280,7 +280,7 @@ router.get("/", (req, res) => {
     .broker-panel.active{display:block;}
 
     .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:14px;}
-    .toolbar select,.toolbar input[type=file],.toolbar input[type=search]{background:#04090f;border:0.5px solid #0e1e36;color:#e0eaf8;padding:6px 10px;border-radius:6px;font-family:'IBM Plex Mono',monospace;font-size:0.7rem;}
+    .toolbar select,.toolbar input[type=file],.toolbar input[type=search],.toolbar input[type=date]{background:#04090f;border:0.5px solid #0e1e36;color:#e0eaf8;padding:6px 10px;border-radius:6px;font-family:'IBM Plex Mono',monospace;font-size:0.7rem;}
     .toolbar input[type=search]{width:170px;min-width:0;}
     .toolbar .spacer{flex:1;}
     .file-btn{position:relative;overflow:hidden;display:inline-block;}
@@ -306,9 +306,10 @@ router.get("/", (req, res) => {
 
     /* ── All records table ── */
     .records-tbl th,.records-tbl td{white-space:nowrap;}
+    .rec-lbl{display:inline-flex;align-items:center;gap:6px;font-size:0.68rem;color:var(--muted-1,#8ba1c2);}
 
     @media(max-width:560px){
-      .seg-toggle button,.broker-tab,.toolbar select,.toolbar input[type=search],.btn{min-height:44px;}
+      .seg-toggle button,.broker-tab,.toolbar select,.toolbar input[type=search],.toolbar input[type=date],.btn{min-height:44px;}
       .btn{display:inline-flex;align-items:center;justify-content:center;}
       .toolbar input[type=search]{flex:1 1 100%;width:auto;}
       .toolbar .spacer{display:none;}
@@ -318,7 +319,7 @@ router.get("/", (req, res) => {
       .records-tbl th.enh-sort{height:44px;}
     }
 
-    :root[data-theme="light"] .toolbar input[type=search]{background:#f8fafc!important;border-color:#e0e4ea!important;color:#1e293b!important;}
+    :root[data-theme="light"] .toolbar input[type=search],:root[data-theme="light"] .toolbar input[type=date]{background:#f8fafc!important;border-color:#e0e4ea!important;color:#1e293b!important;}
     :root[data-theme="light"] .broker-tabs{border-bottom-color:#e0e4ea!important;}
     :root[data-theme="light"] .broker-tab{color:#4b5769!important;}
     :root[data-theme="light"] .broker-tab.active{color:#2563eb!important;border-bottom-color:#2563eb!important;}
@@ -397,7 +398,6 @@ router.get("/", (req, res) => {
 
         <div id="analytics-kite"></div>
         <div id="records-kite"></div>
-        <div id="openLots-kite"></div>
       </div>
 
       <div id="tab-fyers" class="broker-panel">
@@ -421,7 +421,6 @@ router.get("/", (req, res) => {
         </div>
         <div id="analytics-fyers"></div>
         <div id="records-fyers"></div>
-        <div id="openLots-fyers"></div>
       </div>
     </div>
 
@@ -435,7 +434,8 @@ ${modalJS()}
 const MANUAL_TRIPS = ${jsonForScript(manualRoundTrips)};
 const MANUAL_OPEN_LOTS = ${jsonForScript(manualOpenLots)};
 const SEG_STATE = { kite: 'all', fyers: 'all' };
-const RECORDS_PER_PAGE = 50;
+const RECORDS_PER_PAGE = 25;
+const RECORDS_PAGE_SIZES = [5, 10, 25, 100, 0];
 const SEARCH_TIMERS = {};
 
 // ── Summary cards, narrowed by the source filter ────────────────────────────
@@ -646,7 +646,6 @@ function renderBrokerSoon(broker){
 
 function renderBroker(broker){
   renderRecords(broker);
-  renderOpenLots(broker);
   const trips = filteredTrips(broker);
   const el = document.getElementById('analytics-' + broker);
   if (trips.length === 0) {
@@ -682,92 +681,80 @@ function renderBroker(broker){
     html += mistakes.map(mk => '<div class="mistake-card' + (mk.warn ? ' warn' : '') + '"><div class="mistake-title">' + mk.title + '</div><div class="mistake-detail">' + mk.detail + '</div></div>').join('');
   }
 
-  const positions = groupPositions(trips);
-  const worst = positions.filter(p => p.pnl < 0).sort((a,b) => a.pnl - b.pnl).slice(0, 5);
-  const best = positions.filter(p => p.pnl > 0).sort((a,b) => b.pnl - a.pnl).slice(0, 5);
-  html += positionsTable('Biggest Losers', worst, 'No losing positions in this filter.');
-  html += positionsTable('Biggest Winners', best, 'No winning positions in this filter.');
-
   el.innerHTML = html;
-}
-
-// The matcher makes one row per matched buy/sell pair, so a position sold in four
-// parts is four rows. This adds them back into one row per position (flat to flat).
-function groupPositions(trips){
-  const byPosition = new Map();
-  trips.forEach(t => {
-    const key = t.symbol + '|' + t.positionNo;
-    const p = byPosition.get(key) || { symbol: t.symbol, segment: t.segment, direction: t.direction, qty: 0, entryValue: 0, exitValue: 0, pnl: 0, entryAt: t.entryAt, exitAt: t.exitAt };
-    p.qty += t.qty;
-    p.entryValue += t.entryPrice * t.qty;
-    p.exitValue += t.exitPrice * t.qty;
-    p.pnl += t.pnl;
-    if (new Date(t.entryAt) < new Date(p.entryAt)) p.entryAt = t.entryAt;
-    if (new Date(t.exitAt) > new Date(p.exitAt)) p.exitAt = t.exitAt;
-    byPosition.set(key, p);
-  });
-  // Adding paise leaves float dust that would make a break-even position a "winner".
-  return Array.from(byPosition.values()).map(p => ({ ...p, pnl: Math.round(p.pnl * 100) / 100 }));
 }
 
 function fmtTime(v){
   return escH(String(v || '').slice(0, 19).replace('T', ' '));
 }
 
-function positionsTable(title, rows, emptyText){
-  const head = '<h3 style="margin:14px 0 8px;">' + title + ' <span class="tag">BY POSITION</span></h3>';
-  if (rows.length === 0) return head + '<div class="empty">' + emptyText + '</div>';
-  return head + '<div class="tbl-wrap"><table class="tbl records-tbl"><thead><tr>'
-    + '<th>Entry time</th><th>Exit time</th><th>Symbol</th><th>Segment</th><th>Side</th><th class="num">Qty</th><th class="num">Avg entry</th><th class="num">Avg exit</th><th class="num">P&L</th>'
-    + '</tr></thead><tbody>'
-    + rows.map(p => '<tr><td>' + fmtTime(p.entryAt) + '</td><td>' + fmtTime(p.exitAt) + '</td><td>' + escH(p.symbol) + '</td><td>' + escH(p.segment) + '</td><td>' + escH(p.direction) + '</td>'
-      + '<td class="num">' + escH(p.qty) + '</td><td class="num">' + fmtR(p.entryValue / p.qty) + '</td><td class="num">' + fmtR(p.exitValue / p.qty) + '</td>'
-      + '<td class="num" style="color:' + colR(p.pnl) + ';">' + fmtR(p.pnl) + '</td></tr>').join('')
-    + '</tbody></table></div>';
-}
+// All Records has its own date and profit/loss filters on top of the tab's
+// filters. The section is built once, so its filters, sort and page size survive
+// a re-render; it hides only when the tab itself has no trades.
+function renderRecords(broker){
+  const el = document.getElementById('records-' + broker);
+  const all = filteredTrips(broker);
+  el.style.display = all.length ? '' : 'none';
+  if (!all.length) return;
 
-// New rows refill the same table, so its sort, page size and filter box survive
-// a change to the tab's filters above it. No rows hides the section.
-function fillPagedTable(el, skeletonHtml, rowsHtml){
-  el.style.display = rowsHtml ? '' : 'none';
-  if (!rowsHtml) return;
+  if (!el.firstChild) {
+    el.innerHTML = '<h3 style="margin:14px 0 8px;">All Records</h3>'
+      + '<div class="toolbar rec-filters">'
+      + '<label class="rec-lbl">From <input type="date" id="recFrom-' + broker + '" onchange="renderRecords(\\'' + broker + '\\')"/></label>'
+      + '<label class="rec-lbl">To <input type="date" id="recTo-' + broker + '" onchange="renderRecords(\\'' + broker + '\\')"/></label>'
+      + '<span class="seg-toggle" id="recResult-' + broker + '">'
+      + '<button class="active" data-res="all" onclick="setRecResult(\\'' + broker + '\\',\\'all\\')">All</button>'
+      + '<button data-res="profit" onclick="setRecResult(\\'' + broker + '\\',\\'profit\\')">Profit only</button>'
+      + '<button data-res="loss" onclick="setRecResult(\\'' + broker + '\\',\\'loss\\')">Loss only</button>'
+      + '</span>'
+      + '<button class="btn" onclick="clearRecFilters(\\'' + broker + '\\')">Clear</button>'
+      + '</div>'
+      + '<div class="empty rec-empty" style="display:none;">No records match these filters.</div>'
+      + '<div class="rec-body"><div class="tbl-wrap"><table class="tbl records-tbl"><thead><tr>'
+      + '<th>Entry time</th><th>Exit time</th><th>Symbol</th><th>Segment</th><th>Side</th><th class="num">Qty</th><th class="num">Entry price</th><th class="num">Exit price</th><th class="num">P&L</th>'
+      + '</tr></thead><tbody></tbody></table></div></div>';
+  }
 
-  if (!el.firstChild) el.innerHTML = skeletonHtml;
+  const from = document.getElementById('recFrom-' + broker).value;
+  const to = document.getElementById('recTo-' + broker).value;
+  const res = REC_RESULT[broker];
+  // MANUAL_TRIPS arrives oldest first and filtering keeps that order, so
+  // reversing gives newest first.
+  const trips = all.filter(t => {
+    if (from && t.exitDate < from) return false;
+    if (to && t.exitDate > to) return false;
+    if (res === 'profit' && !(t.pnl > 0)) return false;
+    if (res === 'loss' && !(t.pnl < 0)) return false;
+    return true;
+  }).reverse();
+
+  const body = el.querySelector('.rec-body');
+  el.querySelector('.rec-empty').style.display = trips.length ? 'none' : '';
+  body.style.display = trips.length ? '' : 'none';
+  if (!trips.length) return;
+
   const tbl = el.querySelector('table');
-  tbl.tBodies[0].innerHTML = rowsHtml;
+  tbl.tBodies[0].innerHTML = trips.map(t => '<tr><td>' + fmtTime(t.entryAt) + '</td><td>' + fmtTime(t.exitAt) + '</td><td>' + escH(t.symbol) + '</td><td>' + escH(t.segment) + '</td><td>' + escH(t.direction) + '</td>'
+    + '<td class="num">' + escH(t.qty) + '</td><td class="num">' + fmtR(t.entryPrice) + '</td><td class="num">' + fmtR(t.exitPrice) + '</td>'
+    + '<td class="num" style="color:' + colR(t.pnl) + ';">' + fmtR(t.pnl) + '</td></tr>').join('');
   if (tbl.__enh) tbl.__enh.page = 1;
-  enhanceTable(tbl, { sort: true, filter: true, paginate: true, pageSize: RECORDS_PER_PAGE });
+  enhanceTable(tbl, { sort: true, filter: true, paginate: true, pageSize: RECORDS_PER_PAGE, pageSizes: RECORDS_PAGE_SIZES });
   // The table scrolls sideways on a phone; the filter and pager stay out of that.
   const wrap = tbl.parentNode;
   wrap.before(tbl.__enh.bar);
   wrap.after(tbl.__enh.pager);
 }
 
-// Every round-trip matching the filters, newest first. MANUAL_TRIPS arrives
-// sorted oldest first and filtering keeps that order, so reversing is enough.
-function renderRecords(broker){
-  const trips = filteredTrips(broker).reverse();
-  fillPagedTable(document.getElementById('records-' + broker),
-    '<h3 style="margin:14px 0 8px;">All Records</h3><div class="tbl-wrap"><table class="tbl records-tbl"><thead><tr>'
-      + '<th>Entry time</th><th>Exit time</th><th>Symbol</th><th>Segment</th><th>Side</th><th class="num">Qty</th><th class="num">Entry price</th><th class="num">Exit price</th><th class="num">P&L</th>'
-      + '</tr></thead><tbody></tbody></table></div>',
-    trips.map(t => '<tr><td>' + fmtTime(t.entryAt) + '</td><td>' + fmtTime(t.exitAt) + '</td><td>' + escH(t.symbol) + '</td><td>' + escH(t.segment) + '</td><td>' + escH(t.direction) + '</td>'
-      + '<td class="num">' + escH(t.qty) + '</td><td class="num">' + fmtR(t.entryPrice) + '</td><td class="num">' + fmtR(t.exitPrice) + '</td>'
-      + '<td class="num" style="color:' + colR(t.pnl) + ';">' + fmtR(t.pnl) + '</td></tr>').join(''));
+const REC_RESULT = { kite: 'all', fyers: 'all' };
+function setRecResult(broker, res){
+  REC_RESULT[broker] = res;
+  document.querySelectorAll('#recResult-' + broker + ' button').forEach(b => b.classList.toggle('active', b.dataset.res === res));
+  renderRecords(broker);
 }
-
-// Fills nothing matched, newest first. MANUAL_OPEN_LOTS arrives oldest first, the
-// same as MANUAL_TRIPS. Listed only: no total, card, metric or mistake uses them.
-function renderOpenLots(broker){
-  const lots = filteredOpenLots(broker).reverse();
-  fillPagedTable(document.getElementById('openLots-' + broker),
-    '<h3 style="margin:14px 0 8px;">Not counted in totals</h3>'
-      + '<div class="note" style="margin:0 0 8px;">These fills have no matching buy or sell, so they are left out of the totals; for example an option left to expire, or a position opened before the uploaded file starts.</div>'
-      + '<div class="tbl-wrap"><table class="tbl records-tbl"><thead><tr>'
-      + '<th>Date</th><th>Symbol</th><th>Segment</th><th>Side</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Value</th>'
-      + '</tr></thead><tbody></tbody></table></div>',
-    lots.map(l => '<tr><td>' + escH(l.date) + '</td><td>' + escH(l.symbol) + '</td><td>' + escH(l.segment) + '</td><td>' + escH(l.side) + '</td>'
-      + '<td class="num">' + escH(l.qty) + '</td><td class="num">' + escH(fmtR(l.price)) + '</td><td class="num">' + escH(fmtR(l.qty * l.price)) + '</td></tr>').join(''));
+function clearRecFilters(broker){
+  document.getElementById('recFrom-' + broker).value = '';
+  document.getElementById('recTo-' + broker).value = '';
+  setRecResult(broker, 'all');
 }
 
 function metricCard(label, val, color){

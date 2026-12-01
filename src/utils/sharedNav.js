@@ -2132,7 +2132,9 @@ function tableEnhancerJS() {
         bar.className = 'enh-bar';
         var html = '';
         if (opts.filter) html += '<input type="search" class="enh-filter" placeholder="\u{1F50D} Filter rows…"/>';
-        if (opts.paginate) html += '<span class="enh-label">Rows</span><select class="enh-pagesize"><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="0">All</option></select>';
+        if (opts.paginate) html += '<span class="enh-label">Rows</span><select class="enh-pagesize">'
+          + (opts.pageSizes || [10, 25, 50, 100, 0]).map(function(n){ return '<option value="' + n + '">' + (n === 0 ? 'All' : n) + '</option>'; }).join('')
+          + '</select>';
         html += '<span class="enh-info"></span>';
         bar.innerHTML = html;
         tbl.parentNode.insertBefore(bar, tbl);
