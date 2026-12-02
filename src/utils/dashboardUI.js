@@ -156,12 +156,12 @@ function filterHTML(marketGroups) {
 function quickLinksHTML({ env = process.env, skip = [], demo = false } = {}) {
   const on = (k, d) => String(env[k] || d).toLowerCase() === "true";
   const links = [
-    { id: "realtime",      href: "/realtime",      icon: "📡", label: "Real-Time Monitor", show: on("UI_SHOW_REALTIME", "true") },
+    { id: "pnlHistory",    href: "/pnl-history",   icon: "💰", label: "P&L",               show: on("UI_SHOW_PNL_HISTORY", "true") },
+    { id: "realtime",      href: "/realtime",      icon: "📡", label: "Trade",             show: on("UI_SHOW_REALTIME", "true") },
     { id: "consolidation", href: "/consolidation", icon: "📒", label: "Trade History",     show: on("UI_SHOW_PAPER_HISTORY", "true") },
     { id: "backtest",      href: "/backtest",      icon: "🧪", label: "Backtest",          show: on("UI_SHOW_BACKTEST_PAGE", "true") },
     // A demo session cannot open Settings — a link there only leads to a refusal.
     { id: "settings",      href: "/settings",      icon: "⚙️", label: "Settings",          show: !demo, iconOnly: true },
-    { id: "pnlHistory",    href: "/pnl-history",   icon: "💰", label: "P&L",               show: on("UI_SHOW_PNL_HISTORY", "true") },
   ].filter((l) => l.show && !skip.includes(l.id));
   if (!links.length) return "";
   return `<nav class="dh-links" aria-label="Quick links">`
