@@ -10,6 +10,7 @@ const instrumentConfig = require("../config/instrument");
 const { getLotQty } = instrumentConfig;
 const { getCharges } = require("../utils/charges");
 const { fetchCandlesWithCache, fetchCandlesSmartCache } = require("../utils/backtestCache");
+const upstoxHistory = require("../utils/upstoxHistory");
 const confirmCandle = require("../utils/confirmCandle");
 const tradeGuards   = require("../utils/tradeGuards");
 const backtestCosts = require("../config/backtestCosts");
@@ -1024,7 +1025,7 @@ async function fetchCandlesCachedBT(symbol, resolution, from, to, skipCache = fa
   // waitForSlot: a backtest's candles do not go stale, so queue behind live
   // calls for a free Fyers slot instead of failing after 15s.
   const raw = (s, r, f, t) => fetchCandles(s, r, f, t, { waitForSlot: true });
-  return fetchCandlesSmartCache(symbol, resolution, from, to, raw, skipCache, onProgress);
+  return fetchCandlesSmartCache(symbol, resolution, from, to, raw, skipCache, onProgress, upstoxHistory.fetchMonth);
 }
 
 module.exports = { fetchCandles, fetchCandlesCachedBT, runBacktest };

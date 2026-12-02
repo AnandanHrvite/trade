@@ -1924,6 +1924,13 @@ server.listen(PORT, HOST, () => {
     console.warn(`   Option-chain rec : not started — ${err.message}`);
   }
 
+  // Old NIFTY candles for backtests (Upstox, free) — fills missing cached months.
+  try {
+    require("./utils/upstoxHistory").start();
+  } catch (err) {
+    console.warn(`   Upstox history   : not started — ${err.message}`);
+  }
+
   // Shared spot-feed supervisor — keeps the Fyers tick feed up for the whole
   // session so the day is recorded as a MARKET archive, independent of which
   // strategies (if any) are running. Without it, a day with no strategy started

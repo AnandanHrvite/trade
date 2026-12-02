@@ -66,8 +66,10 @@ async function saveToCache(symbol, resolution, from, to, candles) {
     const tmp = p + ".tmp";
     await fs.promises.writeFile(tmp, JSON.stringify(candles));
     await fs.promises.rename(tmp, p);
+    return true;
   } catch (e) {
     console.warn("[backtestCache] Save failed:", e.message);
+    return false;
   }
 }
 
@@ -198,8 +200,10 @@ function splitIntoMonths(from, to) {
  * @param {Function} rawFetcher   - fetchCandles(symbol, res, from, to)
  * @param {boolean}  [skipCache]
  * @param {Function} [onProgress] - called with { phase, pct } during fetch
+ * @param {Function} [oldMonthFetcher] - second source for months Fyers refuses;
+ *                                 returns null for months that are not its own
  */
-async function fetchCandlesSmartCache(symbol, resolution, from, to, rawFetcher, skipCache = false, onProgress) {
+async function fetchCandlesSmartCache(symbol, resolution, from, to, rawFetcher, skipCache = false, onProgress, oldMonthFetcher) {
   // Daily/weekly/monthly: single-call cache (one API call covers years)
   if (["D", "W", "M"].includes(String(resolution))) {
     return fetchCandlesWithCache(symbol, resolution, from, to, rawFetcher, skipCache);
@@ -212,6 +216,7 @@ async function fetchCandlesSmartCache(symbol, resolution, from, to, rawFetcher, 
   let cachedCount = 0, fetchedCount = 0;
   let planTrimmedFrom = null; // set when Fyers' plan limit cut off the START of the range
   let planCutoff = null;      // oldest day Fyers will serve, once a month was refused
+  let oldSourceDown = false;  // second source failed once — don't retry it every month
 
   for (let i = 0; i < months.length; i++) {
     const { from: mFrom, to: mTo } = months[i];
@@ -225,6 +230,22 @@ async function fetchCandlesSmartCache(symbol, resolution, from, to, rawFetcher, 
       if (monthCandles) {
         cachedCount++;
         if (onProgress) onProgress({ phase: `Cached ${cachedCount} months, fetching ${fetchedCount}… (${i + 1}/${months.length})`, pct: Math.round(((i + 1) / months.length) * 4) });
+      }
+    }
+
+    // Too old for Fyers → second source. Must come before the planCutoff skip.
+    if (!monthCandles && oldMonthFetcher && !oldSourceDown) {
+      try {
+        const old = await oldMonthFetcher(symbol, resolution, mFrom, mTo);
+        if (old && old.length) {
+          monthCandles = old;
+          fetchedCount++;
+          if (onProgress) onProgress({ phase: `Fetching ${mFrom} → ${mTo}… (${i + 1}/${months.length} months)`, pct: Math.round(((i + 1) / months.length) * 4) });
+          if (!touchesToday) saveToCache(symbol, resolution, mFrom, mTo, old).catch(() => {});
+        }
+      } catch (err) {
+        oldSourceDown = true;
+        console.warn(`[backtestCache] ${err.message} — falling back to Fyers`);
       }
     }
 
@@ -279,8 +300,15 @@ async function fetchCandlesSmartCache(symbol, resolution, from, to, rawFetcher, 
 
   // Months are fetched in order, so sort is only needed if there's overlap
   allCandles.sort((a, b) => a.time - b.time);
-  if (planTrimmedFrom) allCandles.planTrimmedFrom = planTrimmedFrom;
+  if (planTrimmedFrom) {
+    // Report where the data REALLY starts: cached or second-source months can
+    // reach further back than Fyers' own limit.
+    const first = allCandles.length
+      ? new Date(allCandles[0].time * 1000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
+      : planTrimmedFrom;
+    allCandles.planTrimmedFrom = first < planTrimmedFrom ? first : planTrimmedFrom;
+  }
   return allCandles;
 }
 
-module.exports = { fetchCandlesWithCache, fetchCandlesSmartCache, getCacheStats, clearAllCache, isIrreplaceable, CACHE_DIR };
+module.exports = { fetchCandlesWithCache, fetchCandlesSmartCache, getCacheStats, clearAllCache, isIrreplaceable, splitIntoMonths, cacheFilePath, saveToCache, CACHE_DIR };
