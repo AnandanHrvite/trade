@@ -387,6 +387,11 @@ ${multiSelectCSS()}
     .trend-cell{cursor:pointer;outline:none;}
     .trend-cell:focus-visible{box-shadow:inset 0 0 0 1px rgba(56,189,248,0.45);}
     .trtip{max-height:calc(100vh - 16px);overflow:hidden;}
+    .tl-hint{font-size:0.54rem;color:var(--muted-2,#6d85a8);margin-bottom:4px;}
+    .tl-x{position:sticky;top:0;float:right;z-index:2;margin:-4px -6px 0 8px;width:32px;height:32px;border:0.5px solid #1e3a5f;border-radius:6px;background:#0a1628;color:#c8d8f0;font-size:1rem;line-height:1;cursor:pointer;}
+    .tl-x:hover,.tl-x:focus-visible{background:#13243d;outline:none;}
+    @media (pointer:coarse){.tl-x{width:44px;height:44px;}}
+    :root[data-theme="light"] .tl-x{background:#fff;border-color:#e0e4ea;color:#334155;}
     .trtip.tl-pop{pointer-events:auto;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}
     .tl-head{font-weight:600;color:#e0eaf8;margin-bottom:2px;}
     .tl-mix{font-size:0.6rem;margin-bottom:8px;}
@@ -695,56 +700,77 @@ function tipHtml(list){
   for(const t of ts) h+='<tr><td>'+(esc(t.time)||'—')+'</td><td>'+(esc(t.side)||'—')+'</td><td>'+noteSpan(t.str)+'</td><td class="r" style="color:'+pc(t.pnl)+'">'+inr2(t.pnl)+'</td></tr>';
   return h+'</table>';
 }
-// The trend popup can be taller than the screen (a busy day in the cards
-// style), so it takes the mouse and scrolls; it closes a moment after the
-// pointer leaves both the cell and the popup. P&L popups stay click-through.
-let _tipFor=null, _hideT=null;
-function showTip(td){
+// Trend popup: hover shows it; a click on the trend cell (or a tap, or a click
+// inside the popup) PINS it — it then stays open, scrollable, until × / Esc /
+// a click elsewhere. Unpinned, it closes a moment after the pointer leaves the
+// cell and the popup, and only a popup taller than the screen takes the mouse.
+// P&L popups stay click-through.
+let _tipFor=null, _hideT=null, _pinned=false;
+function trendTipTop(pinned){
+  return pinned
+    ? '<button type="button" class="tl-x" aria-label="Close">×</button>'
+    : '<div class="tl-hint">Click to keep this open</div>';
+}
+function showTip(td, pin){
   clearTimeout(_hideT);
-  if(_tipFor===td && !TIP_EL.hidden) return;
+  if(_pinned && !pin) return;                       // a pinned popup ignores hover
+  if(_tipFor===td && !TIP_EL.hidden && (!pin || _pinned)) return;
   const isTrend=td.dataset.trend!=null;
-  if(isTrend){ const h=trendTimelineHtml(td.dataset.trend); if(!h) return; TIP_EL.innerHTML=h; }
+  if(isTrend){ const h=trendTimelineHtml(td.dataset.trend); if(!h) return; TIP_EL.innerHTML=trendTipTop(!!pin)+h; }
   else { const list=TIP_LIST[td.dataset.tip]; if(!list||!list.length) return; TIP_EL.innerHTML=tipHtml(list); }
+  _pinned=!!(pin && isTrend);
   TIP_EL.classList.remove('tl-pop');
   // Measure from the top-left corner: a fixed box squeezed by the last popup's
   // spot would report a narrower width than it takes once moved.
   TIP_EL.style.left='0px'; TIP_EL.style.top='0px';
   TIP_EL.hidden=false; TIP_EL.scrollTop=0; _tipFor=td;
-  // Only a popup taller than the screen takes the mouse (so it can scroll);
-  // the rest stay click-through and never block the next cell.
-  if(isTrend && TIP_EL.scrollHeight>TIP_EL.clientHeight+1) TIP_EL.classList.add('tl-pop');
+  if(isTrend && (_pinned || TIP_EL.scrollHeight>TIP_EL.clientHeight+1)) TIP_EL.classList.add('tl-pop');
   const r=td.getBoundingClientRect(), w=TIP_EL.offsetWidth, h=TIP_EL.offsetHeight, vw=window.innerWidth, vh=window.innerHeight;
   let left, top;
-  if(isTrend && r.right+6+w <= vw-8){
-    // beside the trend column, so it never covers another day's trend cell
-    left=r.right+6; top=Math.max(8, Math.min(r.top, vh-h-8));
+  if(isTrend && (r.right+6+w <= vw-8 || r.left-6-w >= 8)){
+    // beside the trend column (right, else left), so it never covers its own
+    // cell or another day's trend cell
+    left=(r.right+6+w <= vw-8) ? r.right+6 : r.left-6-w; top=Math.max(8, Math.min(r.top, vh-h-8));
   } else {
     left=Math.max(8, Math.min(r.right-w, vw-w-8));
     top=(r.bottom+6+h <= vh-8) ? r.bottom+6 : Math.max(8, r.top-h-6);
   }
   TIP_EL.style.left=left+'px'; TIP_EL.style.top=top+'px';
 }
-function hideTip(){ clearTimeout(_hideT); TIP_EL.hidden=true; _tipFor=null; }
-function hideSoon(){ clearTimeout(_hideT); _hideT=setTimeout(hideTip,250); }
+// Pin the popup already on screen without re-drawing it (keeps its scroll spot).
+function pinOpen(){
+  if(_pinned || TIP_EL.hidden || !_tipFor || _tipFor.dataset.trend==null) return;
+  _pinned=true; TIP_EL.classList.add('tl-pop');
+  const hint=TIP_EL.querySelector('.tl-hint');
+  if(hint) hint.outerHTML=trendTipTop(true);
+}
+function hideTip(){ clearTimeout(_hideT); TIP_EL.hidden=true; _tipFor=null; _pinned=false; }
+function hideSoon(){ if(_pinned) return; clearTimeout(_hideT); _hideT=setTimeout(hideTip,350); }
 const TIP_SEL='[data-tip],[data-trend]';
 document.addEventListener('mouseover',e=>{
   if(TIP_EL.contains(e.target)){ clearTimeout(_hideT); return; }
   const td=e.target.closest&&e.target.closest(TIP_SEL); if(td) showTip(td);
 });
 document.addEventListener('mouseout',e=>{
+  if(_pinned) return;
   if(TIP_EL.contains(e.target)){ if(!TIP_EL.contains(e.relatedTarget)) hideSoon(); return; }
   const td=e.target.closest&&e.target.closest(TIP_SEL);
   if(td && !td.contains(e.relatedTarget)){ if(td.dataset.trend!=null) hideSoon(); else hideTip(); }
 });
-document.addEventListener('focusin',e=>{ const td=e.target.closest&&e.target.closest(TIP_SEL); if(td) showTip(td); else hideTip(); });
-// Phones have no hover: a tap on a trend cell shows its timeline; a tap
-// anywhere else (but inside the popup) closes it.
-document.addEventListener('click',e=>{
+document.addEventListener('focusin',e=>{
   if(TIP_EL.contains(e.target)) return;
-  const b=e.target.closest&&e.target.closest('[data-trend]'); if(b) showTip(b);
+  const td=e.target.closest&&e.target.closest(TIP_SEL); if(td) showTip(td); else if(!_pinned) hideTip();
+});
+// Click / tap: on a trend cell → pin its popup; inside the popup → pin it (× closes);
+// anywhere else → close.
+document.addEventListener('click',e=>{
+  if(TIP_EL.contains(e.target)){ if(e.target.closest('.tl-x')) hideTip(); else pinOpen(); return; }
+  const b=e.target.closest&&e.target.closest('[data-trend]'); if(b) showTip(b, true);
   else if(!(e.target.closest&&e.target.closest('[data-tip]'))) hideTip();
 });
-window.addEventListener('scroll',e=>{ if(!TIP_EL.contains(e.target)) hideTip(); },true);
+document.addEventListener('keydown',e=>{ if(e.key==='Escape' && !TIP_EL.hidden) hideTip(); });
+// A page scroll closes an unpinned popup (it would drift off its cell); a pinned one stays.
+window.addEventListener('scroll',e=>{ if(!_pinned && !TIP_EL.contains(e.target)) hideTip(); },true);
 
 // ── Skipped days ────────────────────────────────────────────────────
 // A day can be excluded from the report without touching any trade file: the
