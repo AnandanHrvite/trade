@@ -619,7 +619,7 @@ function fmtTrend(day){
   const order=Object.keys(s.mix).sort((a,b)=>s.mix[b]-s.mix[a]);
   const top=order[0], w=k=>TREND_WORD[k]||k;
   return '<span style="color:'+(TREND_COLOR[top]||'inherit')+';font-weight:600">'+esc(w(top))+' '+s.mix[top]+'%</span>'
-    +'<br><span class="cnt">close '+esc(w(s.last.trend))+' · ADX '+s.last.adx+' · '+s.flips+' flip'+(s.flips===1?'':'s')+'</span>';
+    +'<br><span class="cnt">close '+esc(w(s.last.trend))+'</span>';
 }
 // OI trend of a day: the final result only — the Trending OI signal at the close.
 const OI_WORD  = { Bullish:'Bullish ▲', Bearish:'Bearish ▼', Sideways:'Sideways ◆' };
