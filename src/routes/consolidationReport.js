@@ -705,11 +705,23 @@ function showTip(td){
   const isTrend=td.dataset.trend!=null;
   if(isTrend){ const h=trendTimelineHtml(td.dataset.trend); if(!h) return; TIP_EL.innerHTML=h; }
   else { const list=TIP_LIST[td.dataset.tip]; if(!list||!list.length) return; TIP_EL.innerHTML=tipHtml(list); }
-  TIP_EL.classList.toggle('tl-pop', isTrend);
+  TIP_EL.classList.remove('tl-pop');
+  // Measure from the top-left corner: a fixed box squeezed by the last popup's
+  // spot would report a narrower width than it takes once moved.
+  TIP_EL.style.left='0px'; TIP_EL.style.top='0px';
   TIP_EL.hidden=false; TIP_EL.scrollTop=0; _tipFor=td;
-  const r=td.getBoundingClientRect(), w=TIP_EL.offsetWidth, h=TIP_EL.offsetHeight;
-  const left=Math.max(8, Math.min(r.right-w, window.innerWidth-w-8));
-  const top=(r.bottom+6+h <= window.innerHeight) ? r.bottom+6 : Math.max(8, r.top-h-6);
+  // Only a popup taller than the screen takes the mouse (so it can scroll);
+  // the rest stay click-through and never block the next cell.
+  if(isTrend && TIP_EL.scrollHeight>TIP_EL.clientHeight+1) TIP_EL.classList.add('tl-pop');
+  const r=td.getBoundingClientRect(), w=TIP_EL.offsetWidth, h=TIP_EL.offsetHeight, vw=window.innerWidth, vh=window.innerHeight;
+  let left, top;
+  if(isTrend && r.right+6+w <= vw-8){
+    // beside the trend column, so it never covers another day's trend cell
+    left=r.right+6; top=Math.max(8, Math.min(r.top, vh-h-8));
+  } else {
+    left=Math.max(8, Math.min(r.right-w, vw-w-8));
+    top=(r.bottom+6+h <= vh-8) ? r.bottom+6 : Math.max(8, r.top-h-6);
+  }
   TIP_EL.style.left=left+'px'; TIP_EL.style.top=top+'px';
 }
 function hideTip(){ clearTimeout(_hideT); TIP_EL.hidden=true; _tipFor=null; }
