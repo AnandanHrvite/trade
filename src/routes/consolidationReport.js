@@ -621,14 +621,17 @@ function fmtTrend(day){
   return '<span style="color:'+(TREND_COLOR[top]||'inherit')+';font-weight:600">'+esc(w(top))+' '+s.mix[top]+'%</span>'
     +'<br><span class="cnt">close '+esc(w(s.last.trend))+'</span>';
 }
-// OI trend of a day: the final result only — the Trending OI signal at the close.
+// OI trend of a day: the signal it held most of the day, then the close.
 const OI_WORD  = { Bullish:'Bullish ▲', Bearish:'Bearish ▼', Sideways:'Sideways ◆' };
 const OI_COLOR = { Bullish:'#10b981', Bearish:'#ef4444', Sideways:'#ca8a04' };
 function fmtOi(day){
   const s=OI_DAYS[day];
   if(!s||!s.last) return '<span class="muted">—</span>';
-  const k=s.last.signal;
-  return '<span style="color:'+(OI_COLOR[k]||'inherit')+';font-weight:600">'+esc(OI_WORD[k]||k)+'</span>';
+  const w=k=>OI_WORD[k]||k, mix=s.mix||{};
+  const top=Object.keys(mix).sort((a,b)=>mix[b]-mix[a])[0];
+  if(!top) return '<span style="color:'+(OI_COLOR[s.last.signal]||'inherit')+';font-weight:600">'+esc(w(s.last.signal))+'</span>';
+  return '<span style="color:'+(OI_COLOR[top]||'inherit')+';font-weight:600">'+esc(w(top))+' '+mix[top]+'%</span>'
+    +'<br><span class="cnt">close '+esc(w(s.last.signal))+'</span>';
 }
 // The day's trend by time: one coloured block per run of same-trend 5-min candles,
 // width = its candle count. Shown at the top of the trend cell's hover panel.
@@ -876,7 +879,7 @@ function dayTable(title, gModes, gArr, showVix, showTrend){
   const showOi = showTrend && (OI_ON || Object.keys(OI_DAYS).length>0);
   const tradesTh = ' title="Trades taken · winners · losers · share of trades that won">Trades · W / L · Win %</th>';
 
-  let thead='<tr><th class="skip-col fz fz-skip"'+span+' title="Tick a day to leave it out of the totals">Skip</th><th class="fz fz-date"'+span+'>Date</th>'+(showVix?'<th'+span+'>VIX</th>':'')+(showTrend?'<th'+span+' title="NIFTY 50 trend on 5-min candles (SuperTrend, EMA 9/21, +DI/−DI, day open; ADX under 20 = sideways). Hover or tap a cell for the timeline of the day.">NIFTY Trend</th>':'')+(showOi?'<th'+span+' title="Option-chain OI at the close of the day: Put OI change vs Call OI change (ATM±7). More Put change = Bullish, more Call change = Bearish; a gap under 30 % = Sideways.">OI Trend</th>':'');
+  let thead='<tr><th class="skip-col fz fz-skip"'+span+' title="Tick a day to leave it out of the totals">Skip</th><th class="fz fz-date"'+span+'>Date</th>'+(showVix?'<th'+span+'>VIX</th>':'')+(showTrend?'<th'+span+' title="NIFTY 50 trend on 5-min candles (SuperTrend, EMA 9/21, +DI/−DI, day open; ADX under 20 = sideways). Hover or tap a cell for the timeline of the day.">NIFTY Trend</th>':'')+(showOi?'<th'+span+' title="Option-chain OI trend the day held most of the time (with %), and the trend at the close below it. Put OI change vs Call OI change (ATM±7). More Put change = Bullish, more Call change = Bearish; a gap under 30 % = Sideways.">OI Trend</th>':'');
   if(grouped){
     for(let i=0;i<gModes.length;){
       const grp=COL_GROUP[gModes[i]]||''; let n=0;
