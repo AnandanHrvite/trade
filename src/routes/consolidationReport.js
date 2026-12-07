@@ -19,7 +19,7 @@
  *
  * Gated by UI_SHOW_EDGE_ANALYTICS (Settings → Menu Visibility); the Edge Analytics
  * button by UI_SHOW_EDGE_ANALYTICS_BUTTON. The only data written is the daily
- * VIX close store (~/trading-data/vix_daily.json), so past days never need Fyers again.
+ * VIX close store (~/trading-data/vix_daily_close.json), so past days never need Fyers again.
  */
 const express = require("express");
 const router = express.Router();
@@ -49,10 +49,13 @@ function istTodayCR() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 }
 
-// Finished days' VIX closes, kept on disk ({ 'YYYY-MM-DD': close }) so a past day
-// is fetched from Fyers (or backfilled from the tick recorder) once and then read
-// from here — an expired Fyers token only blanks today. Today is never stored: its close is still forming.
-const VIX_DAILY_FILE = path.join(DATA_DIR, "vix_daily.json");
+// Finished days' official VIX closes from Fyers, kept on disk ({ 'YYYY-MM-DD': close })
+// so a past day is fetched once and then read from here. Today is never stored: its
+// close is still forming.
+const VIX_DAILY_FILE = path.join(DATA_DIR, "vix_daily_close.json");
+// vix_daily.json (first version) also held tick-recorder readings — drop it so
+// those days are re-fetched as official closes.
+try { fs.unlinkSync(path.join(DATA_DIR, "vix_daily.json")); } catch (_) {}
 
 function readVixStore() {
   try {
@@ -72,16 +75,16 @@ function writeVixStore(store) {
   }
 }
 
-// Backfill finished days missing from the store with the last VIX reading the tick
-// recorder saved that day (data/ticks/YYYY-MM-DD/vix.jsonl) up to the 15:30 close.
-// Read-only: the recorder's files are never touched.
+// Fallback for finished days Fyers could not give (expired token): the last VIX
+// reading the tick recorder saved that day (data/ticks/YYYY-MM-DD/vix.jsonl) up to
+// the 15:30 close. Shown only — never written to the store, so the official Fyers
+// close still replaces it once Fyers answers. The recorder's files are only read.
 const TICK_ROOT = path.resolve(__dirname, "..", "..", "data", "ticks");
-function backfillVixFromTicks(store, fromDate, today) {
+function fillVixFromTicks(map, fromDate, toDate, today) {
   let days = [];
-  try { days = fs.readdirSync(TICK_ROOT).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)); } catch (_) { return 0; }
-  let added = 0;
+  try { days = fs.readdirSync(TICK_ROOT).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)); } catch (_) { return; }
   for (const d of days) {
-    if (d < fromDate || d >= today || store[d] != null) continue;
+    if (d < fromDate || d > toDate || d >= today || map[d] != null) continue;
     let text;
     try { text = fs.readFileSync(path.join(TICK_ROOT, d, "vix.jsonl"), "utf8"); } catch (_) { continue; }
     const closeMs = Date.parse(d + "T15:30:00+05:30");
@@ -92,9 +95,8 @@ function backfillVixFromTicks(store, fromDate, today) {
       const v = Number(r && r.v), t = Number(r && r.t);
       if (isFinite(v) && v > 0 && isFinite(t) && t <= closeMs && t > bestT) { bestT = t; bestV = v; }
     }
-    if (bestV != null) { store[d] = bestV; added++; }
+    if (bestV != null) map[d] = bestV;
   }
-  return added;
 }
 
 function nextDay(d) {
@@ -112,7 +114,6 @@ async function loadVixByDate(fromDate, toDate) {
   }
   const today = istTodayCR();
   const store = readVixStore();
-  if (backfillVixFromTicks(store, fromDate, today)) writeVixStore(store);
   const stored = Object.keys(store).sort();
   const map = {};
   for (const d of stored) if (d >= fromDate && d <= toDate) map[d] = store[d];
@@ -139,6 +140,8 @@ async function loadVixByDate(fromDate, toDate) {
       console.warn(`[ConsolidationReport] ${note}`);
     }
   }
+
+  fillVixFromTicks(map, fromDate, toDate, today);
 
   // Reaching here means the fetch neither threw nor returned rows. fetchChunk now
   // throws on any status that is not ok/no_data (an expired token included), so
@@ -384,6 +387,7 @@ ${multiSelectCSS()}
     .trend-cell{cursor:pointer;outline:none;}
     .trend-cell:focus-visible{box-shadow:inset 0 0 0 1px rgba(56,189,248,0.45);}
     .trtip{max-height:calc(100vh - 16px);overflow:hidden;}
+    .trtip.tl-pop{pointer-events:auto;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}
     .tl-head{font-weight:600;color:#e0eaf8;margin-bottom:2px;}
     .tl-mix{font-size:0.6rem;margin-bottom:8px;}
     .tl-d{font-size:0.56rem;color:var(--muted-1,#8ba1c2);}
@@ -691,23 +695,44 @@ function tipHtml(list){
   for(const t of ts) h+='<tr><td>'+(esc(t.time)||'—')+'</td><td>'+(esc(t.side)||'—')+'</td><td>'+noteSpan(t.str)+'</td><td class="r" style="color:'+pc(t.pnl)+'">'+inr2(t.pnl)+'</td></tr>';
   return h+'</table>';
 }
+// The trend popup can be taller than the screen (a busy day in the cards
+// style), so it takes the mouse and scrolls; it closes a moment after the
+// pointer leaves both the cell and the popup. P&L popups stay click-through.
+let _tipFor=null, _hideT=null;
 function showTip(td){
-  if(td.dataset.trend!=null){ const h=trendTimelineHtml(td.dataset.trend); if(!h) return; TIP_EL.innerHTML=h; }
+  clearTimeout(_hideT);
+  if(_tipFor===td && !TIP_EL.hidden) return;
+  const isTrend=td.dataset.trend!=null;
+  if(isTrend){ const h=trendTimelineHtml(td.dataset.trend); if(!h) return; TIP_EL.innerHTML=h; }
   else { const list=TIP_LIST[td.dataset.tip]; if(!list||!list.length) return; TIP_EL.innerHTML=tipHtml(list); }
-  TIP_EL.hidden=false;
+  TIP_EL.classList.toggle('tl-pop', isTrend);
+  TIP_EL.hidden=false; TIP_EL.scrollTop=0; _tipFor=td;
   const r=td.getBoundingClientRect(), w=TIP_EL.offsetWidth, h=TIP_EL.offsetHeight;
   const left=Math.max(8, Math.min(r.right-w, window.innerWidth-w-8));
   const top=(r.bottom+6+h <= window.innerHeight) ? r.bottom+6 : Math.max(8, r.top-h-6);
   TIP_EL.style.left=left+'px'; TIP_EL.style.top=top+'px';
 }
-function hideTip(){ TIP_EL.hidden=true; }
+function hideTip(){ clearTimeout(_hideT); TIP_EL.hidden=true; _tipFor=null; }
+function hideSoon(){ clearTimeout(_hideT); _hideT=setTimeout(hideTip,250); }
 const TIP_SEL='[data-tip],[data-trend]';
-document.addEventListener('mouseover',e=>{ const td=e.target.closest&&e.target.closest(TIP_SEL); if(td) showTip(td); });
-document.addEventListener('mouseout',e=>{ const td=e.target.closest&&e.target.closest(TIP_SEL); if(td && !td.contains(e.relatedTarget)) hideTip(); });
+document.addEventListener('mouseover',e=>{
+  if(TIP_EL.contains(e.target)){ clearTimeout(_hideT); return; }
+  const td=e.target.closest&&e.target.closest(TIP_SEL); if(td) showTip(td);
+});
+document.addEventListener('mouseout',e=>{
+  if(TIP_EL.contains(e.target)){ if(!TIP_EL.contains(e.relatedTarget)) hideSoon(); return; }
+  const td=e.target.closest&&e.target.closest(TIP_SEL);
+  if(td && !td.contains(e.relatedTarget)){ if(td.dataset.trend!=null) hideSoon(); else hideTip(); }
+});
 document.addEventListener('focusin',e=>{ const td=e.target.closest&&e.target.closest(TIP_SEL); if(td) showTip(td); else hideTip(); });
-// Phones have no hover: a tap on a trend cell shows its timeline.
-document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-trend]'); if(b) showTip(b); else if(!(e.target.closest&&e.target.closest('[data-tip]'))) hideTip(); });
-window.addEventListener('scroll',hideTip,true);
+// Phones have no hover: a tap on a trend cell shows its timeline; a tap
+// anywhere else (but inside the popup) closes it.
+document.addEventListener('click',e=>{
+  if(TIP_EL.contains(e.target)) return;
+  const b=e.target.closest&&e.target.closest('[data-trend]'); if(b) showTip(b);
+  else if(!(e.target.closest&&e.target.closest('[data-tip]'))) hideTip();
+});
+window.addEventListener('scroll',e=>{ if(!TIP_EL.contains(e.target)) hideTip(); },true);
 
 // ── Skipped days ────────────────────────────────────────────────────
 // A day can be excluded from the report without touching any trade file: the
