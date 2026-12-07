@@ -129,7 +129,10 @@ function summarize(rows) {
   const timeline = [];
   for (const r of rows) {
     mix[r.trend] = (mix[r.trend] || 0) + 1;
-    if (!timeline.length || timeline[timeline.length - 1].trend !== r.trend) timeline.push({ asOf: r.asOf, trend: r.trend });
+    const run = timeline[timeline.length - 1];
+    // asOf = first candle's close time; to = last candle's close; n = candles in the run.
+    if (!run || run.trend !== r.trend) timeline.push({ asOf: r.asOf, trend: r.trend, to: r.asOf, n: 1 });
+    else { run.to = r.asOf; run.n++; }
   }
   for (const k of Object.keys(mix)) mix[k] = Math.round((mix[k] / rows.length) * 100);
   return {
