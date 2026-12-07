@@ -309,8 +309,27 @@ ${multiSelectCSS()}
     /* Hover popup on a P&L cell — the trades behind it with their entry note.
        Fixed-position on <body> so the table's scroll box can't clip it. */
     .tstrip{display:flex;gap:1px;width:100%;min-width:170px;height:10px;margin-top:5px;border-radius:3px;overflow:hidden;background:#0e1e36;}
-    .tstrip span{min-width:2px;cursor:pointer;outline:none;}
-    .tstrip span:hover,.tstrip span:focus-visible{filter:brightness(1.35);}
+    .tstrip span{min-width:2px;}
+    .trend-cell{cursor:pointer;outline:none;}
+    .trend-cell:focus-visible{box-shadow:inset 0 0 0 1px rgba(56,189,248,0.45);}
+    .trtip{max-height:calc(100vh - 16px);overflow:hidden;}
+    .tl-head{font-weight:600;color:#e0eaf8;margin-bottom:2px;}
+    .tl-mix{font-size:0.6rem;margin-bottom:8px;}
+    .tl-d{font-size:0.56rem;color:var(--muted-1,#8ba1c2);}
+    .tl-h{display:grid;grid-template-rows:auto 16px auto;padding:0 36px;}
+    .tl-line{grid-column:1/-1;grid-row:2;align-self:center;height:2px;background:#1e3a5f;margin:0 -30px;}
+    .tl-dot{grid-row:2;justify-self:center;align-self:center;width:8px;height:8px;border-radius:50%;border:2px solid;background:#0a1628;z-index:1;}
+    .tl-h .tl-lab{justify-self:center;width:max-content;text-align:center;line-height:1.35;}
+    .tl-h .tl-lab b{display:block;}
+    .tl-t{grid-row:1;align-self:end;padding-bottom:4px;}
+    .tl-b{grid-row:3;align-self:start;padding-top:4px;}
+    .tl-v{position:relative;padding-left:20px;}
+    .tl-v::before{content:'';position:absolute;left:5px;top:4px;bottom:10px;width:2px;background:#1e3a5f;}
+    .tl-row{position:relative;padding-bottom:8px;line-height:1.35;}
+    .tl-row i{position:absolute;left:-20px;top:2px;width:8px;height:8px;border-radius:50%;border:2px solid;background:#0a1628;}
+    :root[data-theme="light"] .tl-head{color:#1e293b!important;}
+    :root[data-theme="light"] .tl-line,:root[data-theme="light"] .tl-v::before{background:#cbd5e1;}
+    :root[data-theme="light"] .tl-dot,:root[data-theme="light"] .tl-row i{background:#fff;}
     .tstrip-ax{display:flex;justify-content:space-between;font-size:0.52rem;color:var(--muted-2,#6d85a8);margin-top:2px;}
     @media print{.tstrip{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}
     .trtip{position:fixed;z-index:1000;pointer-events:none;background:#0a1628;border:0.5px solid #1e3a5f;border-radius:8px;padding:8px 10px;box-shadow:0 6px 20px rgba(0,0,0,0.45);font-family:'IBM Plex Mono',monospace;font-size:0.66rem;color:#c8d8f0;max-width:calc(100vw - 16px);}
@@ -498,11 +517,10 @@ function fmtTrend(day){
   const order=Object.keys(s.mix).sort((a,b)=>s.mix[b]-s.mix[a]);
   const top=order[0], w=k=>TREND_WORD[k]||k;
   return '<span style="color:'+(TREND_COLOR[top]||'inherit')+';font-weight:600">'+esc(w(top))+' '+s.mix[top]+'%</span>'
-    +'<br><span class="cnt">close '+esc(w(s.last.trend))+' · ADX '+s.last.adx+' · '+s.flips+' flip'+(s.flips===1?'':'s')+'</span>'
-    +trendStrip(s);
+    +'<br><span class="cnt">close '+esc(w(s.last.trend))+' · ADX '+s.last.adx+' · '+s.flips+' flip'+(s.flips===1?'':'s')+'</span>';
 }
 // The day's trend by time: one coloured block per run of same-trend 5-min candles,
-// width = its candle count. Hover / tap a block for its times.
+// width = its candle count. Shown at the top of the trend cell's hover panel.
 const STRIP_COLOR = { BULLISH:'#10b981', BEARISH:'#ef4444', SIDEWAYS:'#ca8a04', MIXED:'#64748b' };
 function candleStart(hhmm){ // asOf is a candle's close time → its 5-min candle opened 5 min earlier
   const p=String(hhmm||'').split(':'), hh=+p[0], mm=+p[1];
@@ -512,15 +530,39 @@ function candleStart(hhmm){ // asOf is a candle's close time → its 5-min candl
 }
 function trendStrip(s){
   if(!s.timeline||!s.timeline.length) return '';
-  const w=k=>TREND_WORD[k]||k;
   let h='<div class="tstrip">';
   for(const r of s.timeline){
-    const n=r.n||1, from=candleStart(r.asOf), to=r.to||r.asOf;
-    h+='<span tabindex="0" style="flex:'+n+' 1 0;background:'+(STRIP_COLOR[r.trend]||'#64748b')+'" data-ttip="'
-      +esc(from+'–'+to+'  '+w(r.trend)+'  ('+n+' candle'+(n===1?'':'s')+')')+'"></span>';
+    const n=r.n||1;
+    h+='<span style="flex:'+n+' 1 0;background:'+(STRIP_COLOR[r.trend]||'#64748b')+'"></span>';
   }
   const last=s.timeline[s.timeline.length-1];
   return h+'</div><div class="tstrip-ax"><span>'+esc(candleStart(s.timeline[0].asOf))+'</span><span>'+esc(last.to||last.asOf)+'</span></div>';
+}
+// Hover popup for a trend cell: the day as a real timeline — across on a wide
+// screen, top-to-bottom on a phone or when there are too many changes to fit.
+const TL_COLW = 92;
+function fmtDur(m){ return m>=60 ? Math.floor(m/60)+'h'+(m%60?' '+(m%60)+'m':'') : m+'m'; }
+function trendTimelineHtml(day){
+  const s=TREND_DAYS[day];
+  if(!s||!s.timeline||!s.timeline.length) return '';
+  const w=k=>TREND_WORD[k]||k;
+  const runs=s.timeline.map(r=>{ const n=r.n||1; return { from:candleStart(r.asOf), to:r.to||r.asOf, mins:n*5, trend:r.trend, col:STRIP_COLOR[r.trend]||'#64748b' }; });
+  const mix=Object.keys(s.mix).sort((a,b)=>s.mix[b]-s.mix[a]).map(k=>'<span style="color:'+(STRIP_COLOR[k]||'inherit')+'">'+esc(w(k))+' '+s.mix[k]+'%</span>').join(' · ');
+  const head='<div class="tl-head">NIFTY trend · '+esc(prettyDate(day))+' · '+s.flips+' change'+(s.flips===1?'':'s')+'</div><div class="tl-mix">'+mix+'</div>';
+  const strip=trendStrip(s);
+  const lab=r=>'<b style="color:'+r.col+'">'+esc(r.from)+'</b> <span style="color:'+r.col+'">'+esc(w(r.trend))+'</span><div class="tl-d">'+fmtDur(r.mins)+' · till '+esc(r.to)+'</div>';
+  const across = window.innerWidth>=720 && runs.length*TL_COLW <= window.innerWidth-120;
+  if(across){
+    let h='<div class="tl-h" style="grid-template-columns:repeat('+runs.length+','+TL_COLW+'px)"><div class="tl-line"></div>';
+    runs.forEach((r,i)=>{
+      h+='<div class="tl-lab '+(i%2?'tl-b':'tl-t')+'" style="grid-column:'+(i+1)+'">'+lab(r)+'</div>'
+        +'<div class="tl-dot" style="grid-column:'+(i+1)+';border-color:'+r.col+'"></div>';
+    });
+    return head+strip+'<div style="height:10px"></div>'+h+'</div>';
+  }
+  let h='<div class="tl-v">';
+  for(const r of runs) h+='<div class="tl-row"><i style="border-color:'+r.col+'"></i>'+lab(r)+'</div>';
+  return head+strip+'<div style="height:10px"></div>'+h+'</div>';
 }
 function fmtVix(n){ return (n==null)?'<span class="muted">—</span>':n.toFixed(2); }
 
@@ -545,7 +587,7 @@ function tipHtml(list){
   return h+'</table>';
 }
 function showTip(td){
-  if(td.dataset.ttip!=null){ TIP_EL.textContent=td.dataset.ttip; }
+  if(td.dataset.trend!=null){ const h=trendTimelineHtml(td.dataset.trend); if(!h) return; TIP_EL.innerHTML=h; }
   else { const list=TIP_LIST[td.dataset.tip]; if(!list||!list.length) return; TIP_EL.innerHTML=tipHtml(list); }
   TIP_EL.hidden=false;
   const r=td.getBoundingClientRect(), w=TIP_EL.offsetWidth, h=TIP_EL.offsetHeight;
@@ -554,12 +596,12 @@ function showTip(td){
   TIP_EL.style.left=left+'px'; TIP_EL.style.top=top+'px';
 }
 function hideTip(){ TIP_EL.hidden=true; }
-const TIP_SEL='[data-tip],[data-ttip]';
+const TIP_SEL='[data-tip],[data-trend]';
 document.addEventListener('mouseover',e=>{ const td=e.target.closest&&e.target.closest(TIP_SEL); if(td) showTip(td); });
 document.addEventListener('mouseout',e=>{ const td=e.target.closest&&e.target.closest(TIP_SEL); if(td && !td.contains(e.relatedTarget)) hideTip(); });
 document.addEventListener('focusin',e=>{ const td=e.target.closest&&e.target.closest(TIP_SEL); if(td) showTip(td); else hideTip(); });
-// Phones have no hover: a tap on a trend block shows its times.
-document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-ttip]'); if(b) showTip(b); else if(!(e.target.closest&&e.target.closest('[data-tip]'))) hideTip(); });
+// Phones have no hover: a tap on a trend cell shows its timeline.
+document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-trend]'); if(b) showTip(b); else if(!(e.target.closest&&e.target.closest('[data-tip]'))) hideTip(); });
 window.addEventListener('scroll',hideTip,true);
 
 // ── Skipped days ────────────────────────────────────────────────────
@@ -656,7 +698,7 @@ function dayTable(title, gModes, gArr, showVix, showTrend){
   };
   const tradesTh = ' title="Trades taken · winners · losers · share of trades that won">Trades · W / L · Win %</th>';
 
-  let thead='<tr><th class="skip-col fz fz-skip"'+span+' title="Tick a day to leave it out of the totals">Skip</th><th class="fz fz-date"'+span+'>Date</th>'+(showVix?'<th'+span+'>VIX</th>':'')+(showTrend?'<th'+span+' title="NIFTY 50 trend on 5-min candles (SuperTrend, EMA 9/21, +DI/−DI, day open; ADX under 20 = sideways). The strip shows the day by time — hover or tap a colour for its times.">NIFTY Trend</th>':'');
+  let thead='<tr><th class="skip-col fz fz-skip"'+span+' title="Tick a day to leave it out of the totals">Skip</th><th class="fz fz-date"'+span+'>Date</th>'+(showVix?'<th'+span+'>VIX</th>':'')+(showTrend?'<th'+span+' title="NIFTY 50 trend on 5-min candles (SuperTrend, EMA 9/21, +DI/−DI, day open; ADX under 20 = sideways). Hover or tap a cell for the timeline of the day.">NIFTY Trend</th>':'');
   if(grouped){
     for(let i=0;i<gModes.length;){
       const grp=COL_GROUP[gModes[i]]||''; let n=0;
@@ -678,7 +720,7 @@ function dayTable(title, gModes, gArr, showVix, showTrend){
     const off = SKIP.has(g.date);
     let row='<td class="skip-col fz fz-skip"><label><input type="checkbox" data-skip="'+esc(g.date)+'"'+(off?' checked':'')
       +' aria-label="Skip '+esc(prettyDate(g.date))+'"/></label></td>'
-      +'<td class="fz fz-date"><span class="fzc">'+esc(prettyDate(g.date))+'</span></td>'+(showVix?'<td>'+fmtVix(dayVix)+'</td>':'')+(showTrend?'<td>'+fmtTrend(g.date)+'</td>':'');
+      +'<td class="fz fz-date"><span class="fzc">'+esc(prettyDate(g.date))+'</span></td>'+(showVix?'<td>'+fmtVix(dayVix)+'</td>':'')+(showTrend?(TREND_DAYS[g.date]?'<td class="trend-cell" data-trend="'+esc(g.date)+'" tabindex="0">':'<td>')+fmtTrend(g.date)+'</td>':'');
     for(const mo of gModes){
       const c=g.modes[mo];
       if(!c || !c.n){ row+='<td class="muted'+(firstOf[mo]?' grp-first':'')+'">—</td>'; continue; }
