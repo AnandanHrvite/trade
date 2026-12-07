@@ -248,8 +248,7 @@ check("no strategy, engine or broker reads oiAnalytics", () => {
     }
   };
   walk(SRC);
-  const allowed = ["services/oiAnalytics.js", "utils/optionChainRecorder.js", "routes/oiAnalytics.js",
-                   "routes/consolidationReport.js", "app.js"];
+  const allowed = ["services/oiAnalytics.js", "utils/optionChainRecorder.js", "routes/consolidationReport.js"];
   assert.deepStrictEqual(offenders.filter((f) => !allowed.includes(f)), []);
 });
 check("own settings: not the OI Filter, not in any strategy snapshot", () => {
@@ -259,7 +258,6 @@ check("own settings: not the OI Filter, not in any strategy snapshot", () => {
   assert.ok(s.includes('section: "OI ANALYTICS — analysis only (never blocks a trade)"'));
   const common = s.slice(s.indexOf("SNAPSHOT_COMMON_SECTION_TITLES = new Set(["));
   assert.ok(!common.slice(0, common.indexOf("]);")).includes("OI ANALYTICS"));
-  assert.ok(s.includes('key: "UI_SHOW_OI_ANALYTICS"'));
 });
 check("one option-chain call a minute at most: ATM±7 with greeks, interval clamped ≥ 60 s", () => {
   const r = fs.readFileSync(path.join(SRC, "utils/optionChainRecorder.js"), "utf-8");

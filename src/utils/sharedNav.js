@@ -200,8 +200,6 @@ function buildSidebar(activePage, _unused, isRunning = false, opts = {}) {
   // Read-only research page for per-strike OI. Default OFF — it is a data-collection
   // instrument for an unbuilt strategy, not part of the daily trading flow.
   const showOiMonitor     = (process.env.UI_SHOW_OI_MONITOR || 'false').toLowerCase() === 'true';
-  // OI Analytics — option-chain analysis (S/R, OI change, PCR, trending OI). Read-only.
-  const showOiAnalytics   = (process.env.UI_SHOW_OI_ANALYTICS || 'true').toLowerCase() === 'true';
   // Swing Scanner — stock screen + manual positional entry. Default OFF: it is
   // the one page in this app that can place a REAL order with no dry-run gate,
   // so it should appear because someone switched it on, not by default.
@@ -315,7 +313,7 @@ function buildSidebar(activePage, _unused, isRunning = false, opts = {}) {
   const ema9CrossKeys = ['ema9CrossBacktest', 'ema9CrossPaper', 'ema9CrossHistory', 'ema9CrossLiveHarness', 'ema9CrossLive'];
   // Dashboard (top-level) and System are collapsible groups too, so the whole
   // sidebar behaves the same way — one accordion, no ungrouped stragglers.
-  const dashboardKeys = ['dashboard', 'backtest', 'allBacktest', 'replay', 'consolidation', 'consolidationReport', 'lossesAnalyzer', 'advisor', 'oi-analytics', 'oi-monitor', 'swingScanner'];
+  const dashboardKeys = ['dashboard', 'backtest', 'allBacktest', 'replay', 'consolidation', 'consolidationReport', 'lossesAnalyzer', 'advisor', 'oi-monitor', 'swingScanner'];
   const systemKeys    = ['tradeLogs', 'tokenSync', 'brokers', 'settings'];
   const manualKeys    = ['manualSt'];
 
@@ -520,7 +518,6 @@ function buildSidebar(activePage, _unused, isRunning = false, opts = {}) {
     ...(showEdgeAnalytics ? [{ key: 'consolidationReport', href: '/consolidation-report', icon: '📑', label: 'Consolidation Report' }] : []),
     ...(showLossesAnalyzer ? [{ key: 'lossesAnalyzer', href: '/losses-analyzer', icon: '🔍', label: 'Losses Analyzer' }] : []),
     ...(showAdvisor       ? [{ key: 'advisor',         href: '/advisor',            icon: '🧠', label: 'Settings Advisor' }] : []),
-    ...(showOiAnalytics   ? [{ key: 'oi-analytics',    href: '/oi-analytics',       icon: '🧮', label: 'OI Analytics' }] : []),
     ...(showOiMonitor     ? [{ key: 'oi-monitor',      href: '/oi-monitor',         icon: '🧱', label: 'OI Monitor' }] : []),
     ...(showSwingScanner  ? [{ key: 'swingScanner',     href: '/swing-scanner',      icon: '🔭', label: 'Swing Scanner' }] : []),
   ];
