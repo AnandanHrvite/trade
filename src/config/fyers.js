@@ -108,7 +108,9 @@ function _paceSlot(name) {
   _pace.chain = turn.catch(() => {});
   return turn;
 }
-for (const name of ["getQuotes", "getHistory", "getMarketDepth", "getOptionChain"]) {
+// get_profile (the token check) counts against the same limits, so it waits its
+// turn too. The raw options-chain request in instrument.js uses paceSlot below.
+for (const name of ["getQuotes", "getHistory", "getMarketDepth", "getOptionChain", "get_profile"]) {
   const orig = fyers[name] && fyers[name].bind(fyers);
   if (!orig) continue;
   fyers[name] = async (...args) => { await _paceSlot(name); return orig(...args); };
@@ -193,3 +195,5 @@ fyers.clearToken = clearFyersToken; // expose on instance for convenience
 
 module.exports = fyers;
 module.exports.clearFyersToken = clearFyersToken;
+// For a Fyers data request made outside the SDK: await it before sending.
+module.exports.paceSlot = _paceSlot;

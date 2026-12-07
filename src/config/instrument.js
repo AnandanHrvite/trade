@@ -781,6 +781,9 @@ async function getNearestExpiryDateFromOptionChain(underlying) {
     const token   = process.env.ACCESS_TOKEN;
     if (!appId || !token) return null;
 
+    // Not an SDK call, so it takes its place in the shared Fyers request queue here.
+    if (typeof fyers.paceSlot === "function") await fyers.paceSlot("optionChain");
+
     const authHeader = `${appId}:${token}`;
     const url = `https://api-t1.fyers.in/data/options-chain-v3?symbol=${underlyingOf(underlying).chainSymbol}&strikecount=1&timestamp=`;
 

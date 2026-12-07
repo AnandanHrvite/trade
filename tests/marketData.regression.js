@@ -171,12 +171,13 @@ check("closed history (range ends before today) is reused inside the TTL, re-fet
   let now = T_MKT;
   Date.now = () => now;
   const calls = stubHistory(5);
-  await md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2026-10-01", "2026-11-10");
+  // A daily look-back older than the shared daily window takes the direct path.
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2025-06-01", "2026-11-10");
   now += 20000;
-  await md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2026-10-01", "2026-11-10");
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2025-06-01", "2026-11-10");
   assert.strictEqual(calls.length, 1, "inside the TTL the closed series must be reused");
   now += 15000;   // 35 s after the fetch
-  await md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2026-10-01", "2026-11-10");
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2025-06-01", "2026-11-10");
   assert.strictEqual(calls.length, 2, "past the TTL the series must be fetched again");
 });
 
@@ -277,6 +278,49 @@ check("pre-market: a -360 per-second refusal of the 1-min base is retried", asyn
   assert.strictEqual(out.length, 75);
 });
 
+/** One daily bar (stamped 00:00 IST) per weekday in [from, to]. */
+function dailyBars(from, to) {
+  const out = [];
+  for (let d = new Date(`${from}T00:00:00Z`); d <= new Date(`${to}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + 1)) {
+    if (d.getUTCDay() === 0 || d.getUTCDay() === 6) continue;
+    const t = Math.floor((d.getTime() - IST) / 1000);
+    out.push({ time: t, open: 100, high: 110, low: 90, close: 105, volume: 0 });
+  }
+  return out;
+}
+
+check("daily: every look-back inside the window shares ONE daily fetch, cut to each range", async () => {
+  process.env.MARKET_DATA_TTL_SEC = "30";
+  let now = T_PRE;   // 08:30 IST, 2026-11-11
+  Date.now = () => now;
+  const calls = stubHistory(20, (s, r, f, t) => dailyBars(f, "2026-11-10"));
+  const [d7, d10, d20, d365] = await Promise.all([
+    md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2026-11-04", "2026-11-11"),
+    md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2026-11-01", "2026-11-11"),
+    md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2026-10-22", "2026-11-11"),
+    md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2025-11-11", "2026-11-11"),
+  ]);
+  assert.strictEqual(calls.length, 1, `expected 1 upstream call, got ${calls.length}`);
+  assert.deepStrictEqual(calls[0], { sym: "NSE:NIFTY50-INDEX", res: "D", from: "2025-11-11", to: "2026-11-11" });
+  assert.deepStrictEqual(d7, dailyBars("2026-11-04", "2026-11-10"));
+  assert.deepStrictEqual(d10, dailyBars("2026-11-01", "2026-11-10"));
+  assert.deepStrictEqual(d20, dailyBars("2026-10-22", "2026-11-10"));
+  assert.deepStrictEqual(d365, dailyBars("2025-11-11", "2026-11-10"));
+
+  // In market hours: a range ending yesterday is still served from it (past daily
+  // bars are final) ...
+  now = T_MKT;   // 11:00 IST
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2026-11-01", "2026-11-10");
+  assert.strictEqual(calls.length, 1, "closed daily range is reused all day");
+  // ... but a range reaching today is fetched fresh (today's bar is forming).
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2026-11-01", "2026-11-11");
+  assert.strictEqual(calls.length, 2, "a range reaching today must go to the broker in market hours");
+  assert.strictEqual(calls[1].res, "D");
+  // Older than the window → direct, with the caller's own range.
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2025-01-01", "2026-11-10");
+  assert.deepStrictEqual(calls[2], { sym: "NSE:NIFTY50-INDEX", res: "D", from: "2025-01-01", to: "2026-11-10" });
+});
+
 check("MARKET_DATA_TTL_SEC=0 → only in-flight sharing, no reuse afterwards", async () => {
   process.env.MARKET_DATA_TTL_SEC = "0";
   Date.now = () => T_MKT;
@@ -319,13 +363,13 @@ check("callers get isolated deep copies — mutating one series touches no other
   Date.now = () => T_MKT;
   stubHistory(10);
   const [a, b] = await Promise.all([
-    md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2026-10-01", "2026-11-10"),
-    md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2026-10-01", "2026-11-10"),
+    md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2025-06-01", "2026-11-10"),
+    md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2025-06-01", "2026-11-10"),
   ]);
   assert.notStrictEqual(a, b);
   a[0].close = -1; a.pop(); a.push({ time: 1 });
   assert.deepStrictEqual(b, candles(10, 1762800000), "the other concurrent caller was affected");
-  const c = await md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2026-10-01", "2026-11-10");
+  const c = await md.fetchCandles("NSE:NIFTY50-INDEX", "D", "2025-06-01", "2026-11-10");
   assert.deepStrictEqual(c, candles(10, 1762800000), "the cached copy was affected");
 });
 

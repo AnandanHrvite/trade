@@ -225,9 +225,9 @@ function validateAndGetOptionSymbol(spot, side, mode, opts) {
  * the caller re-checks staleness against the clock itself, so TTL reuse is safe.
  */
 // 10 min, not the 30 s quote TTL: the listed nearest expiry changes only
-// overnight, the caller drops a date whose session has ended, and this raw
-// options-chain call bypasses the Fyers rate limiter — at 30 s it fired on
-// almost every symbol resolution.
+// overnight, the caller drops a date whose session has ended, and each
+// options-chain call spends a Fyers request — at 30 s it fired on almost every
+// symbol resolution.
 const OPTION_CHAIN_EXPIRY_TTL_MS = 10 * 60000;
 function sharedOptionChainExpiry(underlyingKey, fn) {
   return share(`optionChainExpiry:${underlyingKey}`, fn, {
@@ -277,25 +277,33 @@ function _historyReusable(entry, now, to) {
   return !bars.some((c) => c && Number(c.time) >= startOfTodaySec);
 }
 
-// ── Pre-market warm-up: one 1-min fetch serves every 1/3/5/15-min series ────
+// ── Shared base series: one fetch serves many callers ───────────────────────
 //
-// A morning Start All used to send one history request per distinct
-// (resolution, from) — 3-min, 5-min, 15-min, each with its own look-back — all in
-// the same second, and Fyers' 5 requests/second limit refused the late ones
-// (code -360), so those strategies started cold. Before 09:00 IST the history is
-// closed (no bar for today exists yet), so one 1-min request covering the last
-// BASE_WINDOW_DAYS serves them all: each caller's series is cut from it and
-// rolled up to its own resolution here.
+// Pre-market 1/3/5/15-min. A morning Start All used to send one history request
+// per distinct (resolution, from) — 3-min, 5-min, 15-min, each with its own
+// look-back — all in the same second, and Fyers' 5 requests/second limit refused
+// the late ones (code -360), so those strategies started cold. Before 09:00 IST
+// the history is closed (no bar for today exists yet), so one 1-min request for
+// the last 30 days serves them all: each caller's series is cut from it and
+// rolled up to its own resolution here. Exact, not approximate: an N-min bar is
+// the first open, highest high, lowest low, last close and summed volume of its
+// 1-min bars. Only N whose bars start on the same minutes whether counted from
+// 09:15 or from midnight UTC (555 and the 330-min IST offset both divide by N)
+// are rolled up, so bar times match Fyers' own. After 09:00 these go direct.
 //
-// Exact, not approximate: an N-min bar is the first open, highest high, lowest
-// low, last close and summed volume of its 1-min bars. Only N whose bars start on
-// the same minutes whether counted from 09:15 or from midnight UTC (555 and the
-// 330-min IST offset both divide by N) are rolled up, so bar times match Fyers'
-// own. Anything else — another resolution, a look-back older than the window,
-// after 09:00, a replay, MARKET_DATA_SHARED=false — takes the direct path below.
-const BASE_RES_MINS    = new Set([1, 3, 5, 15]);
-const BASE_WINDOW_DAYS = 30;              // one Fyers 1-min request covers at most 30 days
-const BASE_TTL_MS      = 10 * 60000;      // safe: reuse is limited to pre-market below
+// Daily ("D"), at any hour. Every daily caller (pivots, previous close, daily
+// RSI) is cut from one daily series for the last DAILY_BASE_DAYS. Past daily
+// bars never change, so a caller whose range ends before today reuses it all
+// day; a range reaching today reuses it only pre-market (today's bar is still
+// forming later, so it is fetched fresh, as a direct call would be).
+//
+// Anything else — another resolution, a look-back older than the window, a
+// replay, MARKET_DATA_SHARED=false — takes the direct path below.
+const BASE_RES_MINS   = new Set([1, 3, 5, 15]);
+const MINUTE_BASE_DAYS = 30;              // one Fyers 1-min request covers at most 30 days
+const DAILY_BASE_DAYS  = 366;             // one Fyers daily request (366-day cap); longer look-backs go direct
+const MINUTE_BASE_TTL_MS = 10 * 60000;    // safe: reuse is limited to pre-market below
+const DAILY_BASE_TTL_MS  = 24 * 3600000;  // safe: reuse is limited to the same IST day below
 
 function _isDateStr(s) { return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s); }
 
@@ -309,7 +317,7 @@ function _istDayStartSec(dateStr) {
   return Math.floor((Date.parse(`${dateStr}T00:00:00Z`) - IST_MS) / 1000);
 }
 
-/** A cached 1-min base may serve only while it and now are both pre-market and it holds no bar for today. */
+/** A cached base may serve a range reaching today only while it and now are both pre-market and it holds no bar for today. */
 function _baseReusable(entry, now) {
   const ist = _istParts(now);
   const fetched = _istParts(entry.at);
@@ -324,36 +332,39 @@ function _isPerSecondLimit(e) {
   return /requests\/second|code -360/i.test(String((e && e.message) || ""));
 }
 
-function _fetchBase1m(symbol, baseFrom, today) {
+function _fetchBase(symbol, res, baseFrom, today, o) {
   const impl = async () => {
     // A -360 refusal is per second — the next second has room, so wait it out
-    // rather than starting every strategy cold.
+    // rather than failing every caller that shares this fetch.
     for (let attempt = 1; ; attempt++) {
-      try { return await require("./backtestEngine").fetchCandles(symbol, "1", baseFrom, today); }
+      try { return await require("./backtestEngine").fetchCandles(symbol, res, baseFrom, today); }
       catch (e) {
         if (attempt >= 3 || !_isPerSecondLimit(e)) throw e;
         await new Promise((r) => setTimeout(r, 1100));
       }
     }
   };
-  const fetchedAt = Date.now();
-  return share(`history1m:${symbol}|${baseFrom}|${today}`, impl, {
-    ttlMs: ttlMs() === 0 ? 0 : Math.max(ttlMs(), BASE_TTL_MS),   // MARKET_DATA_TTL_SEC=0 still turns caching off
-    cacheIf: (v) => Array.isArray(v) && v.length > 0 && _baseReusable({ at: fetchedAt, value: v }, fetchedAt),
-    reusable: (entry, now) => _baseReusable(entry, now),
+  return share(`historyBase:${symbol}|${res}|${baseFrom}|${today}`, impl, {
+    ttlMs: ttlMs() === 0 ? 0 : o.ttlMs,   // MARKET_DATA_TTL_SEC=0 still turns caching off
+    cacheIf: o.cacheIf,
+    reusable: o.reusable,
   });
 }
 
-/** Cut [fromDate, toDate] (IST days) out of sorted 1-min bars and roll them up to N-min bars. */
-function _rollUp(bars1m, resMin, fromDate, toDate) {
-  const step = resMin * 60;
+/**
+ * Cut [fromDate, toDate] (IST days) out of sorted bars; with resMin, roll them
+ * up to resMin-minute bars.
+ */
+function _cutBars(bars, fromDate, toDate, resMin) {
+  const step = resMin ? resMin * 60 : 0;
   const fromTs = _istDayStartSec(fromDate);
   const toTs = _istDayStartSec(toDate) + 86400;
   const out = [];
   let cur = null;
-  for (const c of bars1m) {
+  for (const c of bars) {
     const t = Number(c && c.time);
     if (!(t >= fromTs && t < toTs)) continue;
+    if (!step) { out.push(c); continue; }
     const start = t - (t % step);
     if (cur && cur.time === start) {
       if (c.high > cur.high) cur.high = c.high;
@@ -368,17 +379,34 @@ function _rollUp(bars1m, resMin, fromDate, toDate) {
   return out;
 }
 
-/** The series cut from the shared pre-market 1-min base, or null when this call must go direct. */
-function _fromBase1m(symbol, resolution, from, to) {
+/** The series cut from a shared base series, or null when this call must go direct. */
+function _fromBase(symbol, resolution, from, to) {
   if (!_active()) return null;
-  const r = String(resolution).trim();
-  if (!/^\d+$/.test(r) || !BASE_RES_MINS.has(Number(r))) return null;
   if (!_isDateStr(from) || !_isDateStr(to) || from > to) return null;
+  const r = String(resolution).trim();
   const ist = _istParts(Date.now());
+
+  if (r === "D") {
+    const baseFrom = _addDays(ist.date, -(DAILY_BASE_DAYS - 1));
+    if (from < baseFrom) return null;
+    const closed = to < ist.date;   // past daily bars are final
+    return _fetchBase(symbol, "D", baseFrom, ist.date, {
+      ttlMs: DAILY_BASE_TTL_MS,
+      cacheIf: (v) => Array.isArray(v) && v.length > 0,
+      reusable: (entry, now) => (closed ? _istParts(entry.at).date === _istParts(now).date : _baseReusable(entry, now)),
+    }).then((bars) => _cutBars(bars, from, to, 0));
+  }
+
+  if (!/^\d+$/.test(r) || !BASE_RES_MINS.has(Number(r))) return null;
   if (ist.mins >= PREMARKET_CUTOFF_MIN) return null;
-  const baseFrom = _addDays(ist.date, -(BASE_WINDOW_DAYS - 1));
+  const baseFrom = _addDays(ist.date, -(MINUTE_BASE_DAYS - 1));
   if (from < baseFrom) return null;
-  return _fetchBase1m(symbol, baseFrom, ist.date).then((bars) => _rollUp(bars, Number(r), from, to));
+  const fetchedAt = Date.now();
+  return _fetchBase(symbol, "1", baseFrom, ist.date, {
+    ttlMs: Math.max(ttlMs(), MINUTE_BASE_TTL_MS),
+    cacheIf: (v) => Array.isArray(v) && v.length > 0 && _baseReusable({ at: fetchedAt, value: v }, fetchedAt),
+    reusable: (entry, now) => _baseReusable(entry, now),
+  }).then((bars) => _cutBars(bars, from, to, Number(r)));
 }
 
 /**
@@ -386,14 +414,14 @@ function _fromBase1m(symbol, resolution, from, to) {
  * throw. One fetch per (symbol, resolution, from, to); every caller gets its own
  * deep copy. A call with the optional 5th `opts` argument is passed straight
  * through (it can carry a progress callback that must be per-caller).
- * Pre-market 1/3/5/15-min calls are cut from one shared 1-min fetch (above).
+ * Daily calls, and pre-market 1/3/5/15-min calls, are cut from a shared base series (above).
  */
 function fetchCandles(symbol, resolution, from, to, opts) {
   const impl = () => (opts === undefined
     ? require("./backtestEngine").fetchCandles(symbol, resolution, from, to)
     : require("./backtestEngine").fetchCandles(symbol, resolution, from, to, opts));
   if (opts !== undefined || _resMs(resolution) == null) return impl();
-  const fromBase = _fromBase1m(symbol, resolution, from, to);
+  const fromBase = _fromBase(symbol, resolution, from, to);
   if (fromBase) return fromBase;
   const key = `history:${symbol}|${String(resolution)}|${String(from)}|${String(to)}`;
   const fetchedAt = Date.now();
