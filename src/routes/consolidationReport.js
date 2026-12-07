@@ -410,25 +410,22 @@ ${multiSelectCSS()}
     .tl-v::before{content:'';position:absolute;left:5px;top:4px;bottom:10px;width:2px;background:#1e3a5f;}
     .tl-row{position:relative;padding-bottom:8px;line-height:1.35;}
     .tl-row i{position:absolute;left:-20px;top:2px;width:8px;height:8px;border-radius:50%;border:2px solid;background:#0a1628;}
-    .tc-row{display:grid;grid-template-columns:auto 14px 1fr;column-gap:8px;}
-    .tc-when{text-align:right;padding-top:1px;line-height:1.3;}
-    .tc-when b{display:block;color:#38bdf8;font-weight:600;}
+    .tc-row{display:grid;grid-template-columns:44px 14px 1fr;column-gap:8px;}
+    .tc-when{text-align:right;line-height:1.25;padding-top:5px;font-variant-numeric:tabular-nums;}
+    .tc-when b{display:block;color:#e0eaf8;font-weight:600;}
     .tc-when span{font-size:0.56rem;color:var(--muted-1,#8ba1c2);}
     .tc-rail{position:relative;}
-    .tc-rail::before{content:'';position:absolute;left:6px;top:0;bottom:0;width:2px;background:#38bdf8;}
-    .tc-row:first-child .tc-rail::before{top:5px;} .tc-row:last-child .tc-rail::before{bottom:auto;height:8px;}
-    .tc-rail i{position:absolute;left:1px;top:3px;width:8px;height:8px;border-radius:50%;border:2px solid #38bdf8;background:#0a1628;}
-    .tc-body{padding-bottom:10px;min-width:170px;}
-    .tc-what{color:#f59e0b;font-weight:600;margin-bottom:4px;} .tc-what span{color:var(--muted-1,#8ba1c2);font-weight:400;font-size:0.58rem;}
-    .tc-card{background:#04090f;border:0.5px solid #1e3a5f;border-radius:6px;padding:6px 8px;display:flex;flex-direction:column;gap:4px;}
-    .tc-ln{display:flex;align-items:center;gap:8px;}
-    .tc-ln em{font-style:normal;font-size:0.5rem;font-weight:700;letter-spacing:0.6px;width:42px;text-align:center;padding:2px 0;border-radius:3px;}
-    .tc-from{background:rgba(239,68,68,0.15);color:#f87171;} .tc-to{background:rgba(16,185,129,0.15);color:#34d399;}
-    .tc-ln s{color:var(--muted-1,#8ba1c2);}
-    :root[data-theme="light"] .tc-card{background:#f8fafc;border-color:#e0e4ea;}
+    .tc-rail::before{content:'';position:absolute;left:6px;top:0;bottom:0;width:2px;background:#1e3a5f;}
+    .tc-row:first-child .tc-rail::before{top:10px;} .tc-row:last-child .tc-rail::before{bottom:auto;height:12px;}
+    .tc-rail i{position:absolute;left:1px;top:8px;width:8px;height:8px;border-radius:50%;border:2px solid;background:#0a1628;}
+    .tc-body{padding-bottom:8px;min-width:170px;}
+    .tc-card{border:0.5px solid #1e3a5f;border-left:3px solid;border-radius:6px;padding:6px 10px;display:flex;align-items:center;justify-content:space-between;gap:12px;}
+    .tc-card b{font-weight:600;}
+    .tc-dur{font-size:0.58rem;color:var(--muted-1,#8ba1c2);font-variant-numeric:tabular-nums;}
+    :root[data-theme="light"] .tc-card{border-color:#e0e4ea;}
+    :root[data-theme="light"] .tc-rail::before{background:#cbd5e1;}
     :root[data-theme="light"] .tc-rail i{background:#fff;}
-    :root[data-theme="light"] .tc-when b{color:#0284c7;}
-    :root[data-theme="light"] .tc-from{color:#b91c1c;} :root[data-theme="light"] .tc-to{color:#047857;}
+    :root[data-theme="light"] .tc-when b{color:#1e293b;}
     :root[data-theme="light"] .tl-head{color:#1e293b!important;}
     :root[data-theme="light"] .tl-line,:root[data-theme="light"] .tl-v::before{background:#cbd5e1;}
     :root[data-theme="light"] .tl-dot,:root[data-theme="light"] .tl-row i{background:#fff;}
@@ -667,14 +664,11 @@ function trendTimelineHtml(day){
   const lab=r=>'<b style="color:'+r.col+'">'+esc(r.from)+'</b> <span style="color:'+r.col+'">'+esc(w(r.trend))+'</span><div class="tl-d">'+fmtDur(r.mins)+' · till '+esc(r.to)+'</div>';
   if(TL_STYLE==='cards'){
     let h='<div class="tc">';
-    runs.forEach((r,i)=>{
-      const prev=runs[i-1];
-      h+='<div class="tc-row"><div class="tc-when"><b>'+esc(r.from)+'</b><span>till '+esc(r.to)+'</span></div>'
-        +'<div class="tc-rail"><i></i></div>'
-        +'<div class="tc-body"><div class="tc-what">'+(prev?'Changed':'Day start')+' <span>· lasted '+fmtDur(r.mins)+'</span></div>'
-        +'<div class="tc-card">'
-        +(prev?'<div class="tc-ln"><em class="tc-from">FROM</em><s>'+esc(w(prev.trend))+'</s></div>':'')
-        +'<div class="tc-ln"><em class="tc-to">TO</em><b style="color:'+r.col+'">'+esc(w(r.trend))+'</b></div>'
+    runs.forEach(r=>{
+      h+='<div class="tc-row"><div class="tc-when"><b>'+esc(r.from)+'</b><span>'+esc(r.to)+'</span></div>'
+        +'<div class="tc-rail"><i style="border-color:'+r.col+'"></i></div>'
+        +'<div class="tc-body"><div class="tc-card" style="border-left-color:'+r.col+';background:'+r.col+'1a">'
+        +'<b style="color:'+r.col+'">'+esc(w(r.trend))+'</b><span class="tc-dur">'+fmtDur(r.mins)+'</span>'
         +'</div></div></div>';
     });
     return head+strip+'<div style="height:10px"></div>'+h+'</div>';
