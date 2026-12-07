@@ -322,6 +322,43 @@ check("daily: every look-back inside the window shares ONE daily fetch, cut to e
   assert.deepStrictEqual(calls[2], { sym: "NSE:NIFTY50-INDEX", res: "D", from: "2025-01-01", to: "2026-11-10" });
 });
 
+// ── Fyers daily pace (config/fyers.js) ──────────────────────────────────────
+
+check("daily pace: NSE-only spends its budget by 15:30; an MCX strategy spreads it to 23:30", async () => {
+  const P = fyers._paceInternals;
+  const at = (hhmm) => Date.parse(`2026-12-03T${hhmm}:00+05:30`);
+  const saved = P.state.count;
+  const mcxKey = "CRUDE_PA_MODE_ENABLED";
+  try {
+    delete process.env[mcxKey];
+    P.resetCloseMemo();
+    // 2026-12-03 13:25: ~1,800 used. The old 09:00–23:30 spread held it here.
+    Date.now = () => at("13:25");
+    P.state.count = 1800;
+    assert.strictEqual(P.dailyWaitMs(4200), 0, "NSE-only: 1,800 by 13:25 is within the session's share");
+    // The after-close reserve is held until 15:30, then released.
+    Date.now = () => at("15:00");
+    P.state.count = 4000;
+    const w = P.dailyWaitMs(4200);
+    assert.ok(w >= 29 * 60000 && w <= 30 * 60000, `reserve should open at 15:30, waited ${w} ms`);
+    Date.now = () => at("15:31");
+    assert.strictEqual(P.dailyWaitMs(4200), 0, "after the close the reserve is free");
+    P.state.count = 4200;
+    assert.strictEqual(P.dailyWaitMs(4200), Infinity, "the day's cap is never crossed");
+
+    // An MCX strategy switched ON keeps the full-day spread.
+    process.env[mcxKey] = "true";
+    P.resetCloseMemo();
+    Date.now = () => at("13:25");
+    P.state.count = 1800;
+    assert.ok(P.dailyWaitMs(4200) > 0, "with MCX on, 13:25 may not spend the evening's share");
+  } finally {
+    delete process.env[mcxKey];
+    P.resetCloseMemo();
+    P.state.count = saved;
+  }
+});
+
 check("MARKET_DATA_TTL_SEC=0 → only in-flight sharing, no reuse afterwards", async () => {
   process.env.MARKET_DATA_TTL_SEC = "0";
   Date.now = () => T_MKT;

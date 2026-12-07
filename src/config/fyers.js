@@ -54,19 +54,46 @@ function _paceSave() {
   fs.writeFile(_PACE_FILE, JSON.stringify({ day: _pace.day, count: _pace.count }), () => {});
 }
 
-// Daily pace: requests are spread across 09:00–23:30 IST (NSE + MCX) so a
-// busy afternoon cannot spend the evening's share. By any moment the day may
-// have used a tenth of the budget up front plus its share of the time elapsed.
-const _DAY_OPEN_MIN = 540, _DAY_CLOSE_MIN = 1410;
+// Daily pace: requests are spread from 09:00 IST to the close of the latest
+// market a switched-ON strategy trades — 15:30 when only NSE/BSE strategies are
+// on, 23:30 once any MCX strategy is on — so a busy afternoon cannot spend the
+// evening's share, yet an NSE-only day can use its budget while NSE is open
+// instead of saving half of it for an evening nothing trades in (on 2026-12-03
+// that starved every strategy's candle refresh from 13:25 to the close). By any
+// moment the day may have used a tenth of the budget up front plus its share of
+// the time elapsed. An NSE-only day holds back _AFTER_CLOSE_RESERVE until 15:30
+// for the after-close jobs (fill sync, reports).
+const _DAY_OPEN_MIN = 540, _NSE_CLOSE_MIN = 930, _MCX_CLOSE_MIN = 1410;
+const _AFTER_CLOSE_RESERVE = 200;
 function _istMinNow() { return Math.floor((Date.now() / 1000 + 19800) / 60) % 1440; }
+let _closeMemo = { at: 0, min: _MCX_CLOSE_MIN };
+function _dayCloseMin() {
+  const now = Date.now();
+  if (now - _closeMemo.at < 60000) return _closeMemo.min;
+  let min = _MCX_CLOSE_MIN;   // can't tell → the cautious full-day spread
+  try {
+    const pairs = require("./pairs"), markets = require("./markets");
+    const mcxOn = pairs.all().some((p) => {
+      try { return pairs.isEnabled(p) && markets.get(p.marketKey).exchange === "MCX"; } catch (_) { return false; }
+    });
+    min = mcxOn ? _MCX_CLOSE_MIN : _NSE_CLOSE_MIN;
+  } catch (_) { /* keep the full-day spread */ }
+  _closeMemo = { at: now, min };
+  return min;
+}
 function _dailyWaitMs(perDay) {
   if (_pace.count >= perDay) return Infinity;
-  const burst = Math.floor(perDay / 10);
-  const span = _DAY_CLOSE_MIN - _DAY_OPEN_MIN;
-  const elapsed = Math.min(Math.max(_istMinNow() - _DAY_OPEN_MIN, 0), span);
-  if (_pace.count < burst + ((perDay - burst) * elapsed) / span) return 0;
-  const needMin = _DAY_OPEN_MIN + ((_pace.count + 1 - burst) / (perDay - burst)) * span;
-  return Math.max(1000, (needMin - _istMinNow()) * 60000);
+  const close = _dayCloseMin();
+  const nowMin = _istMinNow();
+  const reserve = close === _NSE_CLOSE_MIN ? Math.min(_AFTER_CLOSE_RESERVE, Math.floor(perDay / 10)) : 0;
+  const budget = nowMin >= close ? perDay : perDay - reserve;
+  if (_pace.count >= budget) return Math.max(1000, (close - nowMin) * 60000);   // the reserve opens at the close
+  const burst = Math.floor(budget / 10);
+  const span = close - _DAY_OPEN_MIN;
+  const elapsed = Math.min(Math.max(nowMin - _DAY_OPEN_MIN, 0), span);
+  if (_pace.count < burst + ((budget - burst) * elapsed) / span) return 0;
+  const needMin = _DAY_OPEN_MIN + ((_pace.count + 1 - burst) / (budget - burst)) * span;
+  return Math.max(1000, (needMin - nowMin) * 60000);
 }
 function _paceSlot(name, maxWaitMs) {
   const queuedAt = Date.now();
@@ -77,7 +104,9 @@ function _paceSlot(name, maxWaitMs) {
       while (_pace.stamps.length && now - _pace.stamps[0] >= 60000) _pace.stamps.shift();
       const perSec = _paceInt(process.env.FYERS_MAX_REQ_PER_SEC, 4, 1, 50);
       const perMin = _paceInt(process.env.FYERS_MAX_REQ_PER_MIN, 45, 1, 1000);
-      const perDay = _paceInt(process.env.FYERS_MAX_REQ_PER_DAY, 4800, 100, 1000000);
+      // 4,200, not 4,800: the owner's Chrome extension uses the same Fyers
+      // account (~750 option-chain calls a day), and the plan stops at 5,000.
+      const perDay = _paceInt(process.env.FYERS_MAX_REQ_PER_DAY, 4200, 100, 1000000);
       const day = todayIST();
       if (_pace.day !== day) { _pace.day = day; _pace.count = 0; }
       const n = _pace.stamps.length;
@@ -88,7 +117,7 @@ function _paceSlot(name, maxWaitMs) {
         _pace.stamps.push(now);
         _pace.count++;
         if (_pace.count % 25 === 0) _paceSave();
-        if (_pace.count === 4000) {
+        if (_pace.count === Math.floor(perDay * 0.85)) {
           console.warn(`⚠️ [Fyers] ${_pace.count} data requests used today — the Standard plan stops at 5,000`);
         }
         return;
@@ -197,3 +226,5 @@ module.exports.clearFyersToken = clearFyersToken;
 // For a Fyers data request made outside the SDK: await paceSlot(name[, maxWaitMs])
 // before sending. It throws when no slot frees up within the wait.
 module.exports.paceSlot = _paceSlot;
+// Tests only.
+module.exports._paceInternals = { dailyWaitMs: _dailyWaitMs, state: _pace, resetCloseMemo: () => { _closeMemo = { at: 0, min: _MCX_CLOSE_MIN }; } };
