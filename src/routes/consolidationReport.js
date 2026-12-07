@@ -656,14 +656,34 @@ function trendStrip(s){
 // screen, top-to-bottom on a phone or when there are too many changes to fit.
 const TL_COLW = 92;
 function fmtDur(m){ return m>=60 ? Math.floor(m/60)+'h'+(m%60?' '+(m%60)+'m':'') : m+'m'; }
-function trendTimelineHtml(day){
-  const s=TREND_DAYS[day];
-  if(!s||!s.timeline||!s.timeline.length) return '';
-  const w=k=>TREND_WORD[k]||k;
-  const runs=s.timeline.map(r=>{ const n=r.n||1; return { from:candleStart(r.asOf), to:r.to||r.asOf, mins:n*5, trend:r.trend, col:STRIP_COLOR[r.trend]||'#64748b' }; });
-  const mix=Object.keys(s.mix).sort((a,b)=>s.mix[b]-s.mix[a]).map(k=>'<span style="color:'+(STRIP_COLOR[k]||'inherit')+'">'+esc(w(k))+' '+s.mix[k]+'%</span>').join(' · ');
-  const head='<div class="tl-head">NIFTY trend · '+esc(prettyDate(day))+' · '+s.flips+' change'+(s.flips===1?'':'s')+'</div><div class="tl-mix">'+mix+'</div>';
-  const strip=trendStrip(s);
+// OI cells reuse the same popup: their data-trend is 'oi:YYYY-MM-DD'.
+function oiTimelineParts(day){
+  const s=OI_DAYS[day];
+  if(!s||!s.timeline||!s.timeline.length) return null;
+  const w=k=>OI_WORD[k]||k, col=k=>OI_COLOR[k]||'#64748b', mixO=s.mix||{};
+  const runs=s.timeline.map(r=>{ const n=r.n||1; return { from:r.from, to:r.to||r.from, mins:n*5, trend:r.signal, col:col(r.signal) }; });
+  const flips=runs.length-1;
+  const mix=Object.keys(mixO).sort((a,b)=>mixO[b]-mixO[a]).map(k=>'<span style="color:'+col(k)+'">'+esc(w(k))+' '+mixO[k]+'%</span>').join(' · ');
+  const head='<div class="tl-head">OI trend · '+esc(prettyDate(day))+' · '+flips+' change'+(flips===1?'':'s')+'</div><div class="tl-mix">'+mix+'</div>';
+  let strip='<div class="tstrip">';
+  for(const r of runs) strip+='<span style="flex:'+(r.mins/5)+' 1 0;background:'+r.col+'"></span>';
+  strip+='</div><div class="tstrip-ax"><span>'+esc(runs[0].from)+'</span><span>'+esc(runs[runs.length-1].to)+'</span></div>';
+  return { runs, head, strip, w };
+}
+function trendTimelineHtml(key){
+  let runs, head, strip, w;
+  if(String(key).indexOf('oi:')===0){
+    const o=oiTimelineParts(String(key).slice(3)); if(!o) return '';
+    ({runs, head, strip, w}=o);
+  } else {
+    const day=key, s=TREND_DAYS[day];
+    if(!s||!s.timeline||!s.timeline.length) return '';
+    w=k=>TREND_WORD[k]||k;
+    runs=s.timeline.map(r=>{ const n=r.n||1; return { from:candleStart(r.asOf), to:r.to||r.asOf, mins:n*5, trend:r.trend, col:STRIP_COLOR[r.trend]||'#64748b' }; });
+    const mix=Object.keys(s.mix).sort((a,b)=>s.mix[b]-s.mix[a]).map(k=>'<span style="color:'+(STRIP_COLOR[k]||'inherit')+'">'+esc(w(k))+' '+s.mix[k]+'%</span>').join(' · ');
+    head='<div class="tl-head">NIFTY trend · '+esc(prettyDate(day))+' · '+s.flips+' change'+(s.flips===1?'':'s')+'</div><div class="tl-mix">'+mix+'</div>';
+    strip=trendStrip(s);
+  }
   const lab=r=>'<b style="color:'+r.col+'">'+esc(r.from)+'</b> <span style="color:'+r.col+'">'+esc(w(r.trend))+'</span><div class="tl-d">'+fmtDur(r.mins)+' · till '+esc(r.to)+'</div>';
   if(TL_STYLE==='cards'){
     let h='<div class="tc">';
@@ -879,7 +899,7 @@ function dayTable(title, gModes, gArr, showVix, showTrend){
   const showOi = showTrend && (OI_ON || Object.keys(OI_DAYS).length>0);
   const tradesTh = ' title="Trades taken · winners · losers · share of trades that won">Trades · W / L · Win %</th>';
 
-  let thead='<tr><th class="skip-col fz fz-skip"'+span+' title="Tick a day to leave it out of the totals">Skip</th><th class="fz fz-date"'+span+'>Date</th>'+(showVix?'<th'+span+'>VIX</th>':'')+(showTrend?'<th'+span+' title="NIFTY 50 trend on 5-min candles (SuperTrend, EMA 9/21, +DI/−DI, day open; ADX under 20 = sideways). Hover or tap a cell for the timeline of the day.">NIFTY Trend</th>':'')+(showOi?'<th'+span+' title="Option-chain OI trend the day held most of the time (with %), and the trend at the close below it. Put OI change vs Call OI change (ATM±7). More Put change = Bullish, more Call change = Bearish; a gap under 30 % = Sideways.">OI Trend</th>':'');
+  let thead='<tr><th class="skip-col fz fz-skip"'+span+' title="Tick a day to leave it out of the totals">Skip</th><th class="fz fz-date"'+span+'>Date</th>'+(showVix?'<th'+span+'>VIX</th>':'')+(showTrend?'<th'+span+' title="NIFTY 50 trend on 5-min candles (SuperTrend, EMA 9/21, +DI/−DI, day open; ADX under 20 = sideways). Hover or tap a cell for the timeline of the day.">NIFTY Trend</th>':'')+(showOi?'<th'+span+' title="Option-chain OI trend the day held most of the time (with %), and the trend at the close below it. Put OI change vs Call OI change (ATM±7). Hover or tap a cell for the timeline of the day. More Put change = Bullish, more Call change = Bearish; a gap under 30 % = Sideways.">OI Trend</th>':'');
   if(grouped){
     for(let i=0;i<gModes.length;){
       const grp=COL_GROUP[gModes[i]]||''; let n=0;
@@ -901,7 +921,7 @@ function dayTable(title, gModes, gArr, showVix, showTrend){
     const off = SKIP.has(g.date);
     let row='<td class="skip-col fz fz-skip"><label><input type="checkbox" data-skip="'+esc(g.date)+'"'+(off?' checked':'')
       +' aria-label="Skip '+esc(prettyDate(g.date))+'"/></label></td>'
-      +'<td class="fz fz-date"><span class="fzc">'+esc(prettyDate(g.date))+'</span></td>'+(showVix?'<td>'+fmtVix(dayVix)+'</td>':'')+(showTrend?(TREND_DAYS[g.date]?'<td class="trend-cell" data-trend="'+esc(g.date)+'" tabindex="0">':'<td>')+fmtTrend(g.date)+'</td>':'')+(showOi?'<td>'+fmtOi(g.date)+'</td>':'');
+      +'<td class="fz fz-date"><span class="fzc">'+esc(prettyDate(g.date))+'</span></td>'+(showVix?'<td>'+fmtVix(dayVix)+'</td>':'')+(showTrend?(TREND_DAYS[g.date]?'<td class="trend-cell" data-trend="'+esc(g.date)+'" tabindex="0">':'<td>')+fmtTrend(g.date)+'</td>':'')+(showOi?((OI_DAYS[g.date]&&OI_DAYS[g.date].timeline&&OI_DAYS[g.date].timeline.length)?'<td class="trend-cell" data-trend="oi:'+esc(g.date)+'" tabindex="0">':'<td>')+fmtOi(g.date)+'</td>':'');
     for(const mo of gModes){
       const c=g.modes[mo];
       if(!c || !c.n){ row+='<td class="muted'+(firstOf[mo]?' grp-first':'')+'">—</td>'; continue; }
