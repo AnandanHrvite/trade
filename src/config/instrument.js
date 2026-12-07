@@ -782,7 +782,10 @@ async function getNearestExpiryDateFromOptionChain(underlying) {
     if (!appId || !token) return null;
 
     // Not an SDK call, so it takes its place in the shared Fyers request queue here.
-    if (typeof fyers.paceSlot === "function") await fyers.paceSlot("optionChain");
+    // Gives up when its free slot is more than 3 s away (the SDK calls allow 15 s):
+    // when the queue is that busy, the computed expiry is the better answer than
+    // holding up the symbol lookup (and a trade entry).
+    if (typeof fyers.paceSlot === "function") await fyers.paceSlot("optionChain", 3000);
 
     const authHeader = `${appId}:${token}`;
     const url = `https://api-t1.fyers.in/data/options-chain-v3?symbol=${underlyingOf(underlying).chainSymbol}&strikecount=1&timestamp=`;

@@ -193,25 +193,26 @@ check("a series reaching into today's LIVE session is never served from the TTL"
 });
 
 check("pre-market: today's range is reused only while no bar for today can exist", async () => {
+  // 10-min is not served from the shared 1-min base, so this covers the direct path's own pre-market reuse.
   process.env.MARKET_DATA_TTL_SEC = "300";
   let now = T_PRE;   // 08:30 IST
   Date.now = () => now;
   const todayStartSec = Math.floor((Date.parse("2026-11-11T00:00:00Z") - IST) / 1000);
   const calls = stubHistory(5, () => candles(5, todayStartSec - 86400));   // yesterday's bars only
-  await md.fetchCandles("NSE:NIFTY50-INDEX", "5", "2026-11-06", "2026-11-11");
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "10", "2026-11-06", "2026-11-11");
   now += 60000;   // 08:31
-  await md.fetchCandles("NSE:NIFTY50-INDEX", "5", "2026-11-06", "2026-11-11");
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "10", "2026-11-06", "2026-11-11");
   assert.strictEqual(calls.length, 1, "08:30 → 08:31 nothing for today exists; reuse is exact");
   now = Date.parse("2026-11-11T03:31:00Z");   // 09:01 IST — pre-open has begun
-  await md.fetchCandles("NSE:NIFTY50-INDEX", "5", "2026-11-06", "2026-11-11");
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "10", "2026-11-06", "2026-11-11");
   assert.strictEqual(calls.length, 2, "from 09:00 IST the response must be fetched fresh");
 
   // A response that already holds a bar dated today is never reused, whatever the hour.
   md.resetCache();
   now = T_PRE;
   const c2 = stubHistory(5, () => candles(3, todayStartSec + 60));
-  await md.fetchCandles("NSE:NIFTY50-INDEX", "5", "2026-11-06", "2026-11-11");
-  await md.fetchCandles("NSE:NIFTY50-INDEX", "5", "2026-11-06", "2026-11-11");
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "10", "2026-11-06", "2026-11-11");
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "10", "2026-11-06", "2026-11-11");
   assert.strictEqual(c2.length, 2);
 });
 

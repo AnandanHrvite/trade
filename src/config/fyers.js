@@ -68,12 +68,12 @@ function _dailyWaitMs(perDay) {
   const needMin = _DAY_OPEN_MIN + ((_pace.count + 1 - burst) / (perDay - burst)) * span;
   return Math.max(1000, (needMin - _istMinNow()) * 60000);
 }
-function _paceSlot(name) {
+function _paceSlot(name, maxWaitMs) {
   const queuedAt = Date.now();
   const turn = _pace.chain.then(async () => {
     for (;;) {
       const now = Date.now();
-      const deadline = queuedAt + _paceInt(process.env.FYERS_QUEUE_MAX_WAIT_MS, 15000, 1000, 120000);
+      const deadline = queuedAt + (maxWaitMs > 0 ? maxWaitMs : _paceInt(process.env.FYERS_QUEUE_MAX_WAIT_MS, 15000, 1000, 120000));
       while (_pace.stamps.length && now - _pace.stamps[0] >= 60000) _pace.stamps.shift();
       const perSec = _paceInt(process.env.FYERS_MAX_REQ_PER_SEC, 4, 1, 50);
       const perMin = _paceInt(process.env.FYERS_MAX_REQ_PER_MIN, 45, 1, 1000);
@@ -108,9 +108,8 @@ function _paceSlot(name) {
   _pace.chain = turn.catch(() => {});
   return turn;
 }
-// get_profile (the token check) counts against the same limits, so it waits its
-// turn too. The raw options-chain request in instrument.js uses paceSlot below.
-for (const name of ["getQuotes", "getHistory", "getMarketDepth", "getOptionChain", "get_profile"]) {
+// The raw options-chain request in instrument.js takes its slot via paceSlot below.
+for (const name of ["getQuotes", "getHistory", "getMarketDepth", "getOptionChain"]) {
   const orig = fyers[name] && fyers[name].bind(fyers);
   if (!orig) continue;
   fyers[name] = async (...args) => { await _paceSlot(name); return orig(...args); };
@@ -195,5 +194,6 @@ fyers.clearToken = clearFyersToken; // expose on instance for convenience
 
 module.exports = fyers;
 module.exports.clearFyersToken = clearFyersToken;
-// For a Fyers data request made outside the SDK: await it before sending.
+// For a Fyers data request made outside the SDK: await paceSlot(name[, maxWaitMs])
+// before sending. It throws when no slot frees up within the wait.
 module.exports.paceSlot = _paceSlot;
