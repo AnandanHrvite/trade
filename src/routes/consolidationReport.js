@@ -598,6 +598,7 @@ const VIX_NOTE    = ${JSON.stringify(vixNote)};     // why the VIX column is emp
 const TL_STYLE    = '${trendStyle}'; // Settings → NIFTY Trend timeline style
 const TREND_DAYS  = ${JSON.stringify(trendDays).replace(/</g, "\\u003c")}; // { 'YYYY-MM-DD': NIFTY trend summary }
 const OI_DAYS     = ${JSON.stringify(oiDays).replace(/</g, "\\u003c")}; // { 'YYYY-MM-DD': OI trend summary }
+const OI_ON       = ${(process.env.OIA_ENABLED || "true").toLowerCase() === "true"}; // Settings → Record OI Analytics
 const MODES = ${JSON.stringify(enabled.map(s => s.mode))};
 const MODE_LABEL = ${JSON.stringify(Object.fromEntries(enabled.map(s => [s.mode, s.label])))};
 const HIST_PATH  = ${JSON.stringify(PAPER_HISTORY_PATH)};   // mode → paper history page
@@ -878,7 +879,7 @@ function dayTable(title, gModes, gArr, showVix, showTrend){
     return ' title="RR '+rrOf(mo)+' (avg win ÷ avg loss) · Win rate '+wr+' · '+(c?c.n:0)+' trades"';
   };
   // OI Trend sits beside NIFTY Trend, and only once any OI day has been saved.
-  const showOi = showTrend && Object.keys(OI_DAYS).length>0;
+  const showOi = showTrend && (OI_ON || Object.keys(OI_DAYS).length>0);
   const tradesTh = ' title="Trades taken · winners · losers · share of trades that won">Trades · W / L · Win %</th>';
 
   let thead='<tr><th class="skip-col fz fz-skip"'+span+' title="Tick a day to leave it out of the totals">Skip</th><th class="fz fz-date"'+span+'>Date</th>'+(showVix?'<th'+span+'>VIX</th>':'')+(showTrend?'<th'+span+' title="NIFTY 50 trend on 5-min candles (SuperTrend, EMA 9/21, +DI/−DI, day open; ADX under 20 = sideways). Hover or tap a cell for the timeline of the day.">NIFTY Trend</th>':'')+(showOi?'<th'+span+' title="Option-chain OI at the close of the day: Put OI change vs Call OI change (ATM±7). More Put change = Bullish, more Call change = Bearish; a gap under 30 % = Sideways.">OI Trend</th>':'');

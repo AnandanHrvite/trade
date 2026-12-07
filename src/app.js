@@ -1097,6 +1097,7 @@ const OPEN_PATHS = [
   "/realtime",            // unified real-time monitor
   "/realtime/capital",    // capital-pool poll — read-only, drives the shortfall alert banner
   "/realtime/trend",      // NIFTY trend card — read-only, cached 60 s
+  "/realtime/oi",         // OI trend card — read-only, from the saved OI points
   "/replay",              // tick-replay page — /replay/run and the delete/cancel POSTs stay protected
   "/replay/list",
   "/replay/preflight",

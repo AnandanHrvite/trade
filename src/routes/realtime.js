@@ -80,6 +80,23 @@ router.get("/trend", async (req, res) => {
   }
 });
 
+// Today's OI trend — the final Bullish / Bearish / Sideways from the option-chain
+// OI recorder (services/oiAnalytics, latest 5-min Trending OI row). Read-only:
+// never fetches. Falls back to the last saved day outside market hours.
+router.get("/oi", (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    const OA = require("../services/oiAnalytics");
+    let a = OA.getAnalysis({ interval: 5 });
+    if (!a.ok) { const last = OA.listDays()[0]; if (last) a = OA.getAnalysis({ day: last, interval: 5 }); }
+    const row = a.ok && a.trend.length ? a.trend[a.trend.length - 1] : null;
+    if (!row) return res.json({ ok: false, reason: (a && a.reason) || "no OI data yet" });
+    res.json({ ok: true, day: a.day, at: row.at, signal: row.signal, level: row.level });
+  } catch (err) {
+    res.status(500).json({ ok: false, reason: err.message });
+  }
+});
+
 router.get("/", (req, res) => {
   res.send(renderPage({ sidebarKey: "dashboard", autoFlipBack: false }));
 });
@@ -98,6 +115,8 @@ function renderPage({ sidebarKey = "realtime", autoFlipBack = false } = {}) {
   const stopHidden = !nseActive && !(_ist.getUTCDay() !== 0 && _ist.getUTCDay() !== 6 && _istMins < 15 * 60 + 30);
   // Same Settings toggle as the Dashboard's widgets (UI_DASHBOARD_WIDGETS).
   const widgetsOn     = dashboardWidgets.enabled();
+  // OI TREND card — shown while Settings → OI Analytics → Record OI Analytics is on.
+  const oiTrendOn     = (process.env.OIA_ENABLED || "true").toLowerCase() === "true";
 
   const endpointsJson = JSON.stringify({
     PAPER: Object.fromEntries(strategies.map(s => [s.key, s.paperPrefix + '/status/data'])),
@@ -400,6 +419,11 @@ ${sidebar}
     <div class="trend-sub" id="trend-sub">Loading…</div>
     <div class="trend-checks" id="trend-checks"></div>
   </section>
+  ${oiTrendOn ? `<section class="trend" id="oitrend" aria-label="OI trend today">
+    <div class="w-head"><span class="w-broker">OI TREND</span><span class="w-sub" id="oitrend-asof">option chain</span></div>
+    <div class="trend-v" id="oitrend-v">—</div>
+    <div class="trend-sub" id="oitrend-sub">Loading…</div>
+  </section>` : ''}
   </div>
   ${dashboardUI.filterHTML(marketGroups)}
 
@@ -1269,6 +1293,25 @@ async function loadTrend() {
 }
 loadTrend();
 setInterval(loadTrend, 60000);
+// OI TREND card — /realtime/oi, once a minute (option-chain OI, 5-min rows).
+async function loadOiTrend() {
+  const box = document.getElementById('oitrend');
+  if (!box || document.hidden) return;
+  let d = null;
+  try { const r = await fetch('/realtime/oi', { cache: 'no-store' }); if (r.ok) d = await r.json(); } catch (_) {}
+  if (!d) return;   // failed poll — keep the last good verdict
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  if (!d.ok) { box.className = 'trend'; set('oitrend-v', '—'); set('oitrend-sub', d.reason || 'No OI data yet'); return; }
+  const word = { Bullish: 'Bullish ▲', Bearish: 'Bearish ▼', Sideways: 'Sideways ◆' }[d.signal] || d.signal;
+  box.className = 'trend ' + (d.signal === 'Bullish' ? 'up' : d.signal === 'Bearish' ? 'down' : 'flat');
+  set('oitrend-v', word + (d.signal !== 'Sideways' ? ' · ' + d.level : ''));
+  set('oitrend-sub', 'Put OI change vs Call OI change · 5-min');
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  set('oitrend-asof', (d.day === today ? 'Today ' : d.day.split('-').reverse().slice(0, 2).join('/') + ' ') + d.at);
+}
+loadOiTrend();
+setInterval(loadOiTrend, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadOiTrend(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadTrend(); });
 
 poll();

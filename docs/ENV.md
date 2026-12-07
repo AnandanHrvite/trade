@@ -567,7 +567,7 @@ The engine falls back to one value; a status panel or log banner prints another.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `OIA_ENABLED` | toggle | `true` | Fetch the NIFTY option chain (ATM±7) once a minute, 09:15–15:30, work out the day's OI trend (Bullish / Bearish) and save it to ~/trading-data/oi_analytics/. The Consolidation Report shows the result in its OI Trend column. Analysis only — no strategy reads it, and it is separate from the OI Filter, so turning it on never blocks an entry. Costs about 375 Fyers calls a day. |
+| `OIA_ENABLED` | toggle | `true` | Fetch the NIFTY option chain (ATM±7) once a minute, 09:15–15:30, work out the day's OI trend (Bullish / Bearish) and save it to ~/trading-data/oi_analytics/. The result shows as the OI TREND card on the Real-Time Monitor and in the Consolidation Report's OI Trend column. Analysis only — no strategy reads it, and it is separate from the OI Filter, so turning it on never blocks an entry. Costs about 375 Fyers calls a day. |
 | `OIA_INTERVAL_SEC` | number | `60` | How often to fetch the option chain. Never faster than once a minute. Example: 120 = about 190 Fyers calls a day instead of 375. |
 
 ## OPEN-INTEREST FILTER (OI + Price Buildup)

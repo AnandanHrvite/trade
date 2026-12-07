@@ -248,7 +248,8 @@ check("no strategy, engine or broker reads oiAnalytics", () => {
     }
   };
   walk(SRC);
-  const allowed = ["services/oiAnalytics.js", "utils/optionChainRecorder.js", "routes/consolidationReport.js"];
+  const allowed = ["services/oiAnalytics.js", "utils/optionChainRecorder.js", "routes/consolidationReport.js",
+                   "routes/realtime.js"];
   assert.deepStrictEqual(offenders.filter((f) => !allowed.includes(f)), []);
 });
 check("own settings: not the OI Filter, not in any strategy snapshot", () => {
