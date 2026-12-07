@@ -18,8 +18,8 @@
  * No external PDF library — the browser's native print-to-PDF is used.
  *
  * Gated by UI_SHOW_EDGE_ANALYTICS (Settings → Menu Visibility); the Edge Analytics
- * button by UI_SHOW_EDGE_ANALYTICS_BUTTON. No new data
- * is written.
+ * button by UI_SHOW_EDGE_ANALYTICS_BUTTON. The only data written is the daily
+ * VIX close store (~/trading-data/vix_daily.json), so past days never need Fyers again.
  */
 const express = require("express");
 const router = express.Router();
@@ -49,6 +49,35 @@ function istTodayCR() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 }
 
+// Finished days' VIX closes, kept on disk ({ 'YYYY-MM-DD': close }) so a past day
+// is fetched from Fyers once and then read from here — an expired Fyers token only
+// blanks today. Today is never stored: its close is still forming.
+const VIX_DAILY_FILE = path.join(DATA_DIR, "vix_daily.json");
+
+function readVixStore() {
+  try {
+    const o = JSON.parse(fs.readFileSync(VIX_DAILY_FILE, "utf8"));
+    return (o && typeof o === "object" && !Array.isArray(o)) ? o : {};
+  } catch (_) { return {}; }
+}
+
+function writeVixStore(store) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = VIX_DAILY_FILE + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(store));
+    fs.renameSync(tmp, VIX_DAILY_FILE);
+  } catch (err) {
+    console.warn(`[ConsolidationReport] could not save daily VIX: ${err.message}`);
+  }
+}
+
+function nextDay(d) {
+  const t = new Date(d + "T00:00:00Z");
+  t.setUTCDate(t.getUTCDate() + 1);
+  return t.toISOString().slice(0, 10);
+}
+
 /** @returns {Promise<{map: Object, note: string}>} — note explains an empty map */
 async function loadVixByDate(fromDate, toDate) {
   const now = Date.now();
@@ -56,18 +85,33 @@ async function loadVixByDate(fromDate, toDate) {
       && (now - _vixMapCache.ts) < VIX_MAP_TTL_MS) {
     return { map: _vixMapCache.map, note: _vixMapCache.note };
   }
+  const today = istTodayCR();
+  const store = readVixStore();
+  const stored = Object.keys(store).sort();
   const map = {};
+  for (const d of stored) if (d >= fromDate && d <= toDate) map[d] = store[d];
+
+  // Ask Fyers only for what the store cannot answer: everything when the range starts
+  // before the store does, else the days after the newest stored one (today included).
+  const afterNewest = stored.length ? nextDay(stored[stored.length - 1]) : fromDate;
+  const fetchFrom = (!stored.length || fromDate < stored[0] || afterNewest < fromDate) ? fromDate : afterNewest;
   let note = "";
-  try {
-    const candles = await fetchCandlesCachedBT(VIX_SYMBOL, "D", fromDate, toDate, false);
-    for (const c of (candles || [])) {
-      const d = new Date(c.time * 1000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-      const close = Number(c.close);
-      if (isFinite(close) && close > 0) map[d] = close;
+  if (fetchFrom <= toDate) {
+    try {
+      const candles = await fetchCandlesCachedBT(VIX_SYMBOL, "D", fetchFrom, toDate, false);
+      let added = 0;
+      for (const c of (candles || [])) {
+        const d = new Date(c.time * 1000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const close = Number(c.close);
+        if (!(isFinite(close) && close > 0)) continue;
+        map[d] = close;
+        if (d < today && store[d] !== close) { store[d] = close; added++; }
+      }
+      if (added) writeVixStore(store);
+    } catch (err) {
+      note = `VIX history fetch failed: ${err.message}`;
+      console.warn(`[ConsolidationReport] ${note}`);
     }
-  } catch (err) {
-    note = `VIX history fetch failed: ${err.message}`;
-    console.warn(`[ConsolidationReport] ${note}`);
   }
 
   // Reaching here means the fetch neither threw nor returned rows. fetchChunk now
@@ -94,7 +138,6 @@ async function loadVixByDate(fromDate, toDate) {
   // fill the current day from the live quote. Uses getQuotes directly (not
   // vixFilter.fetchLiveVix) so a page view never writes a VIX tick into the
   // recorder — replay must see only the poll cadence the running engines produced.
-  const today = istTodayCR();
   if (map[today] == null && toDate >= today) {
     try {
       const q = await fyers.getQuotes([VIX_SYMBOL]);
