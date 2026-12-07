@@ -214,6 +214,69 @@ check("pre-market: today's range is reused only while no bar for today can exist
   assert.strictEqual(c2.length, 2);
 });
 
+// ── Pre-market 1-min base ───────────────────────────────────────────────────
+
+/** One full NSE session (09:15–15:29) of 1-min bars on `date`. */
+function session1m(date) {
+  const open = Math.floor((Date.parse(`${date}T00:00:00Z`) - IST) / 1000) + 555 * 60;
+  return Array.from({ length: 375 }, (_, i) => ({ time: open + i * 60, open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1 }));
+}
+
+check("pre-market: 1/3/5/15-min warm-ups share ONE 1-min fetch, rolled up exactly", async () => {
+  process.env.MARKET_DATA_TTL_SEC = "30";
+  let now = T_PRE;   // 08:30 IST, 2026-11-11
+  Date.now = () => now;
+  const calls = stubHistory(20, () => session1m("2026-11-10"));
+  const [m1, m3, m5, m15, today] = await Promise.all([
+    md.fetchCandles("NSE:NIFTY50-INDEX", "1", "2026-11-10", "2026-11-11"),
+    md.fetchCandles("NSE:NIFTY50-INDEX", "3", "2026-11-04", "2026-11-11"),
+    md.fetchCandles("NSE:NIFTY50-INDEX", "5", "2026-11-06", "2026-11-11"),
+    md.fetchCandles("NSE:NIFTY50-INDEX", "15", "2026-10-27", "2026-11-11"),
+    md.fetchCandles("NSE:NIFTY50-INDEX", "5", "2026-11-11", "2026-11-11"),
+  ]);
+  assert.strictEqual(calls.length, 1, `expected 1 upstream call, got ${calls.length}`);
+  assert.deepStrictEqual(calls[0], { sym: "NSE:NIFTY50-INDEX", res: "1", from: "2026-10-13", to: "2026-11-11" });
+  assert.deepStrictEqual(m1, session1m("2026-11-10"));
+  assert.strictEqual(m3.length, 125);
+  assert.strictEqual(m5.length, 75);
+  assert.strictEqual(m15.length, 25);
+  assert.strictEqual(today.length, 0, "no bar for today exists pre-market");
+  const first = session1m("2026-11-10")[0].time;
+  assert.deepStrictEqual(m5[0], { time: first, open: 100, high: 106, low: 99, close: 105, volume: 5 });
+  assert.deepStrictEqual(m15[24], { time: first + 24 * 900, open: 460, high: 476, low: 459, close: 475, volume: 15 });
+
+  // Started one by one: still no second call before 09:00 (beyond the 30 s TTL too).
+  now += 5 * 60000;   // 08:35
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "15", "2026-11-01", "2026-11-11");
+  assert.strictEqual(calls.length, 1, "pre-market the 1-min base is reused");
+
+  // A look-back older than the 30-day window, and anything after 09:00, go direct.
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "5", "2026-10-01", "2026-11-11");
+  assert.deepStrictEqual(calls[1], { sym: "NSE:NIFTY50-INDEX", res: "5", from: "2026-10-01", to: "2026-11-11" });
+  now = Date.parse("2026-11-11T03:31:00Z");   // 09:01 IST
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "15", "2026-11-01", "2026-11-11");
+  assert.deepStrictEqual(calls[2], { sym: "NSE:NIFTY50-INDEX", res: "15", from: "2026-11-01", to: "2026-11-11" });
+
+  // Other resolutions never use the base.
+  now = T_PRE;
+  md.resetCache();
+  await md.fetchCandles("NSE:NIFTY50-INDEX", "10", "2026-11-06", "2026-11-11");
+  assert.strictEqual(calls[3].res, "10");
+});
+
+check("pre-market: a -360 per-second refusal of the 1-min base is retried", async () => {
+  Date.now = () => T_PRE;
+  let n = 0;
+  backtestEngine.fetchCandles = async () => {
+    n++;
+    if (n === 1) throw new Error("Fyers history NSE:NIFTY50-INDEX 1 2026-10-13→2026-11-11: You've reached the Standard plan limit of 5 requests/second. — code -360");
+    return session1m("2026-11-10");
+  };
+  const out = await md.fetchCandles("NSE:NIFTY50-INDEX", "5", "2026-11-06", "2026-11-11");
+  assert.strictEqual(n, 2);
+  assert.strictEqual(out.length, 75);
+});
+
 check("MARKET_DATA_TTL_SEC=0 → only in-flight sharing, no reuse afterwards", async () => {
   process.env.MARKET_DATA_TTL_SEC = "0";
   Date.now = () => T_MKT;
