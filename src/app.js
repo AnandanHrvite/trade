@@ -1136,6 +1136,8 @@ const OPEN_PATHS = [
   "/consolidation",       // read-only cross-mode trade history + analytics
   "/consolidation/data",
   "/consolidation/trade-detail", // one trade's journal + post-exit record (read-only); /consolidation/export-day stays protected
+  "/oi-analytics",        // read-only option-chain OI analytics — no position, no order
+  "/oi-analytics/data",
   "/oi-monitor",          // read-only per-strike OI ladder — no position, no order
   "/oi-monitor/data",
   // Swing Scanner reads. /swing-scanner/order is deliberately NOT here — it
@@ -1454,6 +1456,7 @@ app.use("/edge-analytics",      require("./routes/edgeAnalytics"));     // ← e
 app.use("/consolidation-report", lazyRouter(() => require("./routes/consolidationReport"))); // ← printable consolidated report (paper, week/month/range filters, Save-as-PDF)
 app.use("/losses-analyzer",     lazyRouter(() => require("./routes/lossesAnalyzer")));    // ← every losing trade with its full signal/entry/exit/indicator record + a why-it-lost verdict
 app.use("/advisor",             lazyRouter(() => require("./routes/advisor")));           // ← offline settings advisor over the recorded trade book (read-only)
+app.use("/oi-analytics",        lazyRouter(() => require("./routes/oiAnalytics")));       // ← OI analytics: S/R, OI change, PCR, trending OI, scalp pick (read-only)
 app.use("/oi-monitor",          lazyRouter(() => require("./routes/oiMonitor")));         // ← live per-strike OI ladder + wall/PCR readout (read-only research page)
 app.use("/swing-scanner",       require("./routes/swingScanner"));      // ← stock swing screen over the active strategies + manual Zerodha CNC entry
 app.use("/realtime",            require("./routes/realtime"));          // ← unified real-time monitor (paper, all strategies)

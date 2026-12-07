@@ -226,5 +226,15 @@ module.exports.clearFyersToken = clearFyersToken;
 // For a Fyers data request made outside the SDK: await paceSlot(name[, maxWaitMs])
 // before sending. It throws when no slot frees up within the wait.
 module.exports.paceSlot = _paceSlot;
+// Read-only: Fyers data calls in the last minute and today, against the caps.
+module.exports.getPaceStats = () => {
+  const now = Date.now();
+  return {
+    lastMinute: _pace.stamps.filter((t) => now - t < 60000).length,
+    today: _pace.day === todayIST() ? _pace.count : 0,
+    perMin: _paceInt(process.env.FYERS_MAX_REQ_PER_MIN, 45, 1, 1000),
+    perDay: _paceInt(process.env.FYERS_MAX_REQ_PER_DAY, 4200, 100, 1000000),
+  };
+};
 // Tests only.
 module.exports._paceInternals = { dailyWaitMs: _dailyWaitMs, state: _pace, resetCloseMemo: () => { _closeMemo = { at: 0, min: _MCX_CLOSE_MIN }; } };

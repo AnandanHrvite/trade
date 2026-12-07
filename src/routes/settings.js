@@ -827,6 +827,18 @@ const SETTINGS_SCHEMA = [
     ],
   },
   {
+    // Analysis only. Deliberately NOT the OI Filter above and not in
+    // SNAPSHOT_COMMON_SECTION_TITLES: nothing here can block or change a trade.
+    section: "OI ANALYTICS — analysis only (never blocks a trade)",
+    icon: "🧮",
+    nav: "OI Analytics",
+    group: "System",
+    fields: [
+      { key: "OIA_ENABLED", label: "Record OI Analytics", type: "toggle", effect: EFFECT.INSTANT, desc: "Fetch the NIFTY option chain (ATM±7) once a minute, 09:15–15:30, and save it to ~/trading-data/oi_analytics/ for the OI Analytics page and the Consolidation Report's OI Trend column. Analysis only — no strategy reads it, and it is separate from the OI Filter, so turning it on never blocks an entry. Costs about 375 Fyers calls a day.", default: "true" },
+      { key: "OIA_INTERVAL_SEC", label: "Fetch Every (sec)", type: "number", min: 60, max: 300, step: 30, effect: EFFECT.INSTANT, desc: "How often to fetch the option chain. Never faster than once a minute. Example: 120 = about 190 Fyers calls a day instead of 375.", default: "60" },
+    ],
+  },
+  {
     section: "Instrument & Backtest",
     icon: "📈",
     nav: "Instrument & Backtest",
@@ -1249,6 +1261,7 @@ const SETTINGS_SCHEMA = [
       { key: "UI_SHOW_EDGE_ANALYTICS", label: "Show Consolidation Report", type: "toggle", effect: EFFECT.INSTANT, desc: "Show the Consolidation Report menu.", default: "true" },
       { key: "UI_SHOW_LOSSES_ANALYZER", label: "Show Losses Analyzer",     type: "toggle", effect: EFFECT.INSTANT, desc: "Show the Losses Analyzer menu — every losing trade with its full signal, entry, exit and indicator record, and a verdict on why it lost.", default: "true" },
       { key: "UI_SHOW_ADVISOR",        label: "Show Settings Advisor",     type: "toggle", effect: EFFECT.INSTANT, desc: "Show the Settings Advisor menu.", default: "true" },
+      { key: "UI_SHOW_OI_ANALYTICS",   label: "Show OI Analytics",         type: "toggle", effect: EFFECT.INSTANT, desc: "Show the OI Analytics menu — support/resistance, OI change, PCR, trending OI and scalp pick from the option chain. Analysis only: places no orders.", default: "true" },
       { key: "UI_SHOW_OI_MONITOR",     label: "Show OI Monitor",           type: "toggle", effect: EFFECT.INSTANT, desc: "Show the OI Monitor menu — read-only per-strike Open Interest ladder, walls and PCR. Research page: places no orders.", default: "false" },
       { key: "UI_SHOW_SWING_SCANNER",  label: "Show Swing Scanner",        type: "toggle", effect: EFFECT.INSTANT, desc: "Show the Swing Scanner menu — screens stocks with your active strategies and can place REAL Zerodha delivery orders. Off by default because it is the one page with no dry-run gate.", default: "false" },
       { key: "UI_SHOW_EDGE_ANALYTICS_BUTTON", label: "Show Edge Analytics button", type: "toggle", effect: EFFECT.INSTANT, desc: "Show the Edge Analytics button on the Consolidation Report page.", default: "true" },
@@ -1855,6 +1868,7 @@ const IMMEDIATE_KEYS = new Set([
   "EMA9VWAP_STRENGTH_FILTER",
   "EMA9VWAP_STRONG_MIN_SIGMA", "EMA9VWAP_BAND_MULT", "EMA9VWAP_EMA_PERIOD",
   "OI_LOOKBACK_CANDLES", "OI_MIN_DELTA_PCT", "OI_FAIL_MODE",
+  "OIA_ENABLED", "OIA_INTERVAL_SEC", "UI_SHOW_OI_ANALYTICS",
   "NIFTY_LOT_SIZE", "NIFTY_FUTURES_MARGIN_PCT", "STRIKE_OFFSET_CE", "STRIKE_OFFSET_PE", "LOT_MULTIPLIER",
   "OPTION_EXPIRY_OVERRIDE", "OPTION_EXPIRY_TYPE",
   "NIFTY_STRIKE_STEP", "NIFTY_WEEKLY_EXPIRY_ENABLED",

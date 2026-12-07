@@ -54,6 +54,11 @@
  *                                     API call; set false to drop the OI layer
  *                                     without losing the LTP/bid-ask chain.
  * Also gated by the master TICK_RECORDER_ENABLED (writers no-op when off).
+ *
+ *   OIA_ENABLED       default "true" — OI Analytics: ONE options-chain-v3 call a
+ *                     minute, 09:15–15:30 IST → services/oiAnalytics. Own switch;
+ *                     not the OI entry filter, never read by a strategy.
+ *   OIA_INTERVAL_SEC  default 60 (clamped 60–300)
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -271,11 +276,104 @@ function start() {
     console.log("[optionChainRecorder] loop armed but disabled (OPTION_CHAIN_RECORDER_ENABLED=false or tick recorder off) — will no-op until re-enabled");
   }
   _schedule();
+  console.log(`[oiAnalytics] ${_oiaEnabled() ? `armed — 1 option-chain call every ${_oiaIntervalMs() / 1000}s, 09:15–15:30 IST` : "off (OIA_ENABLED=false)"} — analysis only, no strategy reads it`);
+  _oiaSchedule();
+}
+
+// ── OI Analytics: ONE options-chain-v3 call a minute ─────────────────────────
+// Separate from the getQuotes loop above and from the OI entry filter: its own
+// switch (OIA_ENABLED), its own cadence, and nothing it fetches reaches a
+// strategy. getQuotes has no "OI change vs yesterday's close"; this endpoint
+// carries it (oich) along with bid/ask/volume/delta, chain totals and VIX, so one
+// call a minute is all the analytics need. Results → services/oiAnalytics.
+const OIA_URL = "https://api-t1.fyers.in/data/options-chain-v3?symbol=NSE:NIFTY50-INDEX&strikecount=7&timestamp=&greeks=1";
+let _oiaTimer = null, _oiaBusy = false;
+const _oia = { lastFetchAt: null, lastError: null, failStreak: 0 };
+
+function _oiaEnabled() { return (process.env.OIA_ENABLED || "true").toLowerCase() === "true"; }
+function _oiaIntervalMs() {
+  let s = parseInt(process.env.OIA_INTERVAL_SEC || "60", 10);
+  if (!Number.isFinite(s) || s < 60) s = 60;   // never more than one call a minute
+  if (s > 300) s = 300;
+  return s * 1000;
+}
+// 09:15–15:30 IST on an NSE trading day.
+function _isOiaHours(now = Date.now()) {
+  const min = Math.floor((now / 1000 + 19800) / 60) % 1440;
+  if (min < 555 || min >= 930) return false;
+  try {
+    const day = new Date(now + 19800000).toISOString().slice(0, 10);
+    if (require("./nseHolidays").isNonTradingDaySync(new Date(`${day}T12:00:00`))) return false;
+  } catch (_) { /* can't tell → treat as open */ }
+  return true;
+}
+
+function _fetchChainV3() {
+  const https = require("https");
+  return new Promise((resolve, reject) => {
+    const req = https.get(OIA_URL, {
+      headers: { Authorization: `${process.env.APP_ID}:${process.env.ACCESS_TOKEN}`, "Content-Type": "application/json" },
+    }, (res) => {
+      let body = "";
+      res.on("data", (c) => { body += c; });
+      res.on("error", reject);
+      res.on("end", () => {
+        try { resolve(JSON.parse(body.trim().replace(/^﻿/, ""))); }
+        catch (e) { reject(new Error(`bad JSON (HTTP ${res.statusCode}): ${body.slice(0, 120)}`)); }
+      });
+    });
+    req.on("error", reject);
+    req.setTimeout(6000, () => { req.destroy(); reject(new Error("timeout")); });
+  });
+}
+
+async function _oiaPoll() {
+  if (!_oiaEnabled() || !_isOiaHours() || _oiaBusy) return;
+  if (!process.env.ACCESS_TOKEN || !process.env.APP_ID) return;
+  try { if (require("../services/tickReplay").isReplayInProgress()) return; } catch (_) {}
+  _oiaBusy = true;
+  try {
+    // Takes its turn in the shared Fyers request queue; gives up after 5 s rather
+    // than hold a slot a strategy may need.
+    if (typeof fyers.paceSlot === "function") await fyers.paceSlot("oiAnalytics", 5000);
+    const json = await _fetchChainV3();
+    const t = Date.now();
+    const point = require("../services/oiAnalytics").ingestChainResponse(json, t);
+    if (!point) throw new Error(`unusable chain: ${(json && (json.message || json.s)) || "empty"}`);
+    // Feed the per-strike ladder for /oi-monitor too — but only when the
+    // getQuotes recorder is off, so two expiries never mix in one ladder.
+    if (!_ownEnabled() && _oiEnabled()) {
+      for (const [strike, cOi, pOi] of point.k) {
+        try { if (cOi > 0) oiChain.ingest(strike, "CE", cOi, t); if (pOi > 0) oiChain.ingest(strike, "PE", pOi, t); } catch (_) {}
+      }
+    }
+    _oia.lastFetchAt = t;
+    _oia.lastError = null;
+    _oia.failStreak = 0;
+  } catch (err) {
+    _oia.failStreak += 1;
+    _oia.lastError = err.message;
+    if (_oia.failStreak === 1 || _oia.failStreak % 10 === 0) {
+      console.warn(`[oiAnalytics] chain fetch failed (${_oia.failStreak}×): ${err.message}`);
+    }
+  } finally {
+    _oiaBusy = false;
+  }
+}
+
+function _oiaSchedule() {
+  if (!_running) return;
+  _oiaTimer = setTimeout(async () => {
+    try { await _oiaPoll(); } catch (_) {}
+    _oiaSchedule();
+  }, _oiaIntervalMs());
+  if (_oiaTimer && typeof _oiaTimer.unref === "function") _oiaTimer.unref();
 }
 
 function stop() {
   _running = false;
   if (_timer) { clearTimeout(_timer); _timer = null; }
+  if (_oiaTimer) { clearTimeout(_oiaTimer); _oiaTimer = null; }
   try { socketManager.removeCallback(CALLBACK_ID); } catch (_) {}
 }
 
@@ -291,6 +389,14 @@ function getStats() {
     intervalSec: _intervalMs() / 1000,
     strikeSpan:  _strikeSpan(),
     failStreak:  _failStreak,
+    oia: {
+      enabled:     _oiaEnabled(),
+      intervalSec: _oiaIntervalMs() / 1000,
+      hours:       _isOiaHours(),
+      lastFetchAt: _oia.lastFetchAt,
+      lastError:   _oia.lastError,
+      failStreak:  _oia.failStreak,
+    },
   };
 }
 

@@ -137,6 +137,7 @@ const ALLOWED_PREFIXES = [
   "/consolidation-report",
   "/edge-analytics",
   "/advisor",               // read-only settings advisor — suggests, never writes
+  "/oi-analytics",
   "/oi-monitor",
   "/compare",
   "/trade-logs",            // per-day JSONL viewer (downloads refused by segment)
