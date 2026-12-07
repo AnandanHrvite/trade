@@ -50,8 +50,8 @@ function istTodayCR() {
 }
 
 // Finished days' VIX closes, kept on disk ({ 'YYYY-MM-DD': close }) so a past day
-// is fetched from Fyers once and then read from here — an expired Fyers token only
-// blanks today. Today is never stored: its close is still forming.
+// is fetched from Fyers (or backfilled from the tick recorder) once and then read
+// from here — an expired Fyers token only blanks today. Today is never stored: its close is still forming.
 const VIX_DAILY_FILE = path.join(DATA_DIR, "vix_daily.json");
 
 function readVixStore() {
@@ -72,6 +72,31 @@ function writeVixStore(store) {
   }
 }
 
+// Backfill finished days missing from the store with the last VIX reading the tick
+// recorder saved that day (data/ticks/YYYY-MM-DD/vix.jsonl) up to the 15:30 close.
+// Read-only: the recorder's files are never touched.
+const TICK_ROOT = path.resolve(__dirname, "..", "..", "data", "ticks");
+function backfillVixFromTicks(store, fromDate, today) {
+  let days = [];
+  try { days = fs.readdirSync(TICK_ROOT).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)); } catch (_) { return 0; }
+  let added = 0;
+  for (const d of days) {
+    if (d < fromDate || d >= today || store[d] != null) continue;
+    let text;
+    try { text = fs.readFileSync(path.join(TICK_ROOT, d, "vix.jsonl"), "utf8"); } catch (_) { continue; }
+    const closeMs = Date.parse(d + "T15:30:00+05:30");
+    let bestT = -1, bestV = null;
+    for (const line of text.split("\n")) {
+      if (!line) continue;
+      let r; try { r = JSON.parse(line); } catch (_) { continue; }
+      const v = Number(r && r.v), t = Number(r && r.t);
+      if (isFinite(v) && v > 0 && isFinite(t) && t <= closeMs && t > bestT) { bestT = t; bestV = v; }
+    }
+    if (bestV != null) { store[d] = bestV; added++; }
+  }
+  return added;
+}
+
 function nextDay(d) {
   const t = new Date(d + "T00:00:00Z");
   t.setUTCDate(t.getUTCDate() + 1);
@@ -87,6 +112,7 @@ async function loadVixByDate(fromDate, toDate) {
   }
   const today = istTodayCR();
   const store = readVixStore();
+  if (backfillVixFromTicks(store, fromDate, today)) writeVixStore(store);
   const stored = Object.keys(store).sort();
   const map = {};
   for (const d of stored) if (d >= fromDate && d <= toDate) map[d] = store[d];
