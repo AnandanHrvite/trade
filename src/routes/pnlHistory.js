@@ -58,10 +58,22 @@ function loadBaselines() {
   };
 }
 
-function saveBaselines(baselines) {
-  ensureDir();
-  fs.writeFileSync(DATA_FILE, JSON.stringify({ baselines }, null, 2), "utf-8");
+// Skips: amounts the user takes off the totals by hand. Each one can be
+// switched off (kept, but not counted) or deleted.
+function loadSkips() {
+  const data = safeRead(DATA_FILE) || {};
+  return Array.isArray(data.skips) ? data.skips : [];
 }
+
+// Baselines and skips share one file — each save keeps the other part.
+function saveData(part) {
+  ensureDir();
+  const data = { baselines: loadBaselines(), skips: loadSkips(), ...part };
+  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), "utf-8");
+}
+
+function saveBaselines(baselines) { saveData({ baselines }); }
+function saveSkips(skips) { saveData({ skips }); }
 
 // JSON.stringify does not escape "</script" — a symbol from an imported CSV
 // containing that literal sequence would close the embedding <script> tag
@@ -124,10 +136,51 @@ router.post("/baseline/:broker/reset", (req, res) => {
   res.json({ success: true });
 });
 
+router.post("/skips/add", (req, res) => {
+  const { broker, amount, note } = req.body || {};
+  if (!["kite", "fyers"].includes(broker)) {
+    return res.status(400).json({ success: false, error: "Invalid broker" });
+  }
+  const amt = Number(amount);
+  if (!Number.isFinite(amt) || amt === 0) {
+    return res.status(400).json({ success: false, error: "Amount must be a non-zero number" });
+  }
+  const skips = loadSkips();
+  const skip = {
+    id:        Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    broker,
+    amount:    amt,
+    note:      (note || "").toString().slice(0, 200),
+    active:    true,
+    createdAt: new Date().toISOString(),
+  };
+  skips.push(skip);
+  saveSkips(skips);
+  res.json({ success: true, skips });
+});
+
+router.post("/skips/:id/toggle", (req, res) => {
+  const skips = loadSkips();
+  const skip = skips.find(s => s.id === req.params.id);
+  if (!skip) return res.status(404).json({ success: false, error: "Skip not found" });
+  skip.active = !skip.active;
+  saveSkips(skips);
+  res.json({ success: true, skips });
+});
+
+router.post("/skips/:id/delete", (req, res) => {
+  const skips = loadSkips();
+  const left = skips.filter(s => s.id !== req.params.id);
+  if (left.length === skips.length) return res.status(404).json({ success: false, error: "Skip not found" });
+  saveSkips(left);
+  res.json({ success: true, skips: left });
+});
+
 router.get("/data", (req, res) => {
   res.json({
     success:    true,
     baselines:  loadBaselines(),
+    skips:      loadSkips(),
   });
 });
 
@@ -184,6 +237,7 @@ router.get("/manual/data", (req, res) => {
 
 router.get("/", (req, res) => {
   const baselines = loadBaselines();
+  const skips = loadSkips();
   const manualStore = manualTrades.loadStore();
   const manualRoundTrips = manualTrades.buildRoundTrips(manualStore.fills);
   const manualOpenLots = manualTrades.buildOpenLots(manualStore.fills);
@@ -196,6 +250,7 @@ router.get("/", (req, res) => {
   const consolidated = {
     past:   { kite: baselines.kite.pnl || 0, fyers: baselines.fyers.pnl || 0 },
     manual: { kite: 0, fyers: 0 },
+    skips:  { kite: 0, fyers: 0 },
     fy:     { label: currentFy, manual: { kite: 0, fyers: 0 } },
     gross:  { kite: { profit: 0, loss: 0 }, fyers: { profit: 0, loss: 0 } },
   };
@@ -309,6 +364,18 @@ router.get("/", (req, res) => {
     .mistake-title{font-size:0.78rem;font-weight:700;color:#e0eaf8;margin-bottom:3px;}
     .mistake-detail{font-size:0.68rem;color:var(--muted-1,#8ba1c2);line-height:1.5;}
 
+    /* ── Skips modal ── */
+    .skip-list{max-height:40vh;overflow-y:auto;margin-bottom:12px;}
+    .skip-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:0.5px solid #1a2236;font-size:0.74rem;}
+    .skip-row.off .skip-info{opacity:0.45;text-decoration:line-through;}
+    .skip-chk{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-size:0.68rem;color:var(--muted-1,#8ba1c2);cursor:pointer;}
+    .skip-info{flex:1;min-width:0;font-family:'IBM Plex Mono',monospace;color:#c8d8f0;overflow-wrap:anywhere;}
+    .skip-note{color:var(--muted-1,#8ba1c2);font-size:0.66rem;}
+    .skip-row .btn{min-height:44px;}
+    .skip-form .modal-input{margin-bottom:8px;min-height:44px;}
+    :root[data-theme="light"] .skip-row{border-bottom-color:#e0e4ea;}
+    :root[data-theme="light"] .skip-info{color:#334155;}
+
     /* ── All records table ── */
     .records-tbl th,.records-tbl td{white-space:nowrap;}
     .rec-lbl{display:inline-flex;align-items:center;gap:6px;font-size:0.68rem;color:var(--muted-1,#8ba1c2);}
@@ -369,6 +436,7 @@ router.get("/", (req, res) => {
         <button data-src="manual" onclick="setConsSource('manual')">Manual</button>
         <button data-src="past" onclick="setConsSource('past')">Past</button>
       </span>
+      <button class="btn" id="skipsBtn" onclick="openSkips()">✂ Skips</button>
     </div>
     <div class="stat-grid" id="consCards"></div>
     <div class="stat-grid sum-row" id="consGross"></div>
@@ -446,8 +514,67 @@ const SEARCH_TIMERS = {};
 
 // ── Summary cards, narrowed by the source filter ────────────────────────────
 const CONS = ${jsonForScript(consolidated)};
-const CONS_SOURCES = [{ key: 'manual', label: 'Manual' }, { key: 'past', label: 'Past' }];
+const CONS_SOURCES = [{ key: 'manual', label: 'Manual' }, { key: 'past', label: 'Past' }, { key: 'skips', label: 'Skips' }];
 let consSource = 'all';
+let SKIPS = ${jsonForScript(skips)};
+
+// Each counted skip is taken off its broker's total (amount 5000 → total −5000).
+function applySkips(){
+  CONS.skips = { kite: 0, fyers: 0 };
+  SKIPS.forEach(s => { if (s.active && s.broker in CONS.skips) CONS.skips[s.broker] -= s.amount; });
+  const n = SKIPS.filter(s => s.active).length;
+  document.getElementById('skipsBtn').textContent = '✂ Skips' + (SKIPS.length ? ' (' + n + '/' + SKIPS.length + ')' : '');
+}
+
+function skipsHtml(){
+  const rows = SKIPS.length ? SKIPS.map(s =>
+    '<div class="skip-row' + (s.active ? '' : ' off') + '">'
+    + '<label class="skip-chk"><input type="checkbox"' + (s.active ? ' checked' : '') + ' onchange="skipAction(\\'' + s.id + '\\',\\'toggle\\')"/> Count</label>'
+    + '<span class="skip-info"><b style="color:' + colR(-s.amount) + ';">−' + fmtR(s.amount) + '</b> · ' + (s.broker === 'kite' ? 'Kite' : 'Fyers')
+    + (s.note ? '<br/><span class="skip-note">' + escH(s.note) + '</span>' : '') + '</span>'
+    + '<button class="btn warn" onclick="skipAction(\\'' + s.id + '\\',\\'delete\\')">Delete</button></div>'
+  ).join('') : '<div class="empty" style="padding:12px;">No skips yet.</div>';
+  return '<div class="modal-title">✂ Skips</div>'
+    + '<div class="modal-msg" style="margin-bottom:12px;">Amounts here are taken off the totals. Untick "Count" to keep one without using it.</div>'
+    + '<div class="skip-list">' + rows + '</div>'
+    + '<div class="skip-form">'
+    + '<select id="skipBroker" class="modal-input"><option value="kite">Kite</option><option value="fyers">Fyers</option></select>'
+    + '<input id="skipAmount" class="modal-input" type="number" step="0.01" inputmode="decimal" placeholder="Amount to minus (e.g. 5000)"/>'
+    + '<input id="skipNote" class="modal-input" type="text" maxlength="200" placeholder="Note (optional)"/>'
+    + '</div>'
+    + '<div class="modal-btns"><button class="modal-btn modal-btn-cancel" onclick="_hideModal()">Close</button>'
+    + '<button class="modal-btn modal-btn-primary" onclick="addSkip()">Add</button></div>';
+}
+
+function openSkips(){ _showModal(skipsHtml()); }
+
+function skipsUpdated(skips){
+  SKIPS = skips;
+  applySkips();
+  renderConsolidated();
+  _showModal(skipsHtml());
+}
+
+async function postSkips(url, body){
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const j = await r.json();
+    if (!j.success) { toast(j.error || 'Failed', 'error'); return; }
+    skipsUpdated(j.skips);
+  } catch (err) { toast('Network error: ' + err.message, 'error'); }
+}
+
+function addSkip(){
+  const amount = Number(document.getElementById('skipAmount').value);
+  if (!isFinite(amount) || amount === 0) { toast('Enter an amount', 'error'); return; }
+  postSkips('/pnl-history/skips/add', {
+    broker: document.getElementById('skipBroker').value,
+    amount,
+    note: document.getElementById('skipNote').value,
+  });
+}
+
+function skipAction(id, action){ postSkips('/pnl-history/skips/' + encodeURIComponent(id) + '/' + action); }
 
 function setConsSource(src){
   consSource = src;
@@ -473,12 +600,12 @@ function renderConsolidated(){
     return consCard(label, accent || (total >= 0 ? '#10b981' : '#ef4444'), fmtR(total), colR(total), lines);
   };
 
-  // Past is one entry per broker with no date, so it can't count towards a year.
-  const fyShown = shown.filter(s => s.key !== 'past');
+  // Past and skips carry no date, so they can't count towards a year.
+  const fyShown = shown.filter(s => s.key !== 'past' && s.key !== 'skips');
   const fyBroker = b => fyShown.reduce((a, s) => a + CONS.fy[s.key][b], 0);
   const fyTotal = fyBroker('kite') + fyBroker('fyers');
   const fyCard = fyShown.length === 0
-    ? consCard('Current FY ' + CONS.fy.label, '#8ba1c2', '—', '#8ba1c2', 'Past has no year.')
+    ? consCard('Current FY ' + CONS.fy.label, '#8ba1c2', '—', '#8ba1c2', 'Past and skips have no year.')
     : consCard('Current FY ' + CONS.fy.label, fyTotal >= 0 ? '#10b981' : '#ef4444', fmtR(fyTotal), colR(fyTotal),
         fyShown.map(s => s.label).join(' + ') + '<br/>Kite ' + fmtR(fyBroker('kite')) + ' · Fyers ' + fmtR(fyBroker('fyers')));
 
@@ -488,10 +615,10 @@ function renderConsolidated(){
     + brokerCard('Fyers', '#3b82f6', ['fyers'])
     + fyCard;
 
-  // Kite + Fyers together. Past is one net figure per broker, so it counts as
-  // profit or loss by its sign, which keeps Remaining equal to Grand Total.
-  const gross = (src, b) => src === 'past'
-    ? { profit: Math.max(CONS.past[b], 0), loss: Math.max(-CONS.past[b], 0) }
+  // Kite + Fyers together. Past and skips are one net figure per broker, so they
+  // count as profit or loss by sign, which keeps Remaining equal to Grand Total.
+  const gross = (src, b) => src === 'past' || src === 'skips'
+    ? { profit: Math.max(CONS[src][b], 0), loss: Math.max(-CONS[src][b], 0) }
     : CONS.gross[b];
   const side = (b, field) => shown.reduce((a, s) => a + gross(s.key, b)[field], 0);
   const sideCard = (label, valueOf) => {
@@ -877,6 +1004,7 @@ function toast(msg, type){
 
 ${tableEnhancerJS()}
 
+applySkips();
 renderConsolidated();
 populateYearMonth('kite');
 populateYearMonth('fyers');
