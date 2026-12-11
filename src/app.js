@@ -1964,6 +1964,14 @@ server.listen(PORT, HOST, () => {
     console.warn(`   Trend recorder   : not started — ${err.message}`);
   }
 
+  // Pre-market analysis log — one file per day to ~/trading-data/premarket/,
+  // shown per day on /consolidation-report. Read-only observer.
+  try {
+    require("./utils/premarket").start();
+  } catch (err) {
+    console.warn(`   Pre-market log   : not started — ${err.message}`);
+  }
+
   // Warn about DEAD legacy env keys. SWING_* and SCALP_* were renamed to
   // EMA_RSI_ST_* / BB_RSI_* (2026-07-05) and are no longer read by any code, so
   // an .env that still carries them silently ignores that tuning. Flag it once.

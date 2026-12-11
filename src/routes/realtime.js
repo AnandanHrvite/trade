@@ -97,6 +97,19 @@ router.get("/oi", (req, res) => {
   }
 });
 
+// Pre-market analysis — previous day levels, pivots/CPR, opening gap, VIX
+// (utils/premarket, cached 60 s). Read-only; the card shows it before 9:15 only.
+router.get("/premarket", async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    const pm = require("../utils/premarket");
+    if (!pm.enabled()) return res.json({ success: false, error: "Pre-market analysis is off in Settings" });
+    res.json({ ...(await pm.compute()), showCard: pm.isPreMarket() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 router.get("/", (req, res) => {
   res.send(renderPage({ sidebarKey: "dashboard", autoFlipBack: false }));
 });
@@ -117,6 +130,10 @@ function renderPage({ sidebarKey = "realtime", autoFlipBack = false } = {}) {
   const widgetsOn     = dashboardWidgets.enabled();
   // OI TREND card — shown while Settings → OI Analytics → Record OI Analytics is on.
   const oiTrendOn     = (process.env.OIA_ENABLED || "true").toLowerCase() === "true";
+  // PRE-MARKET card — Settings → Pre-market analysis; weekdays before 9:15 IST only.
+  const premarket     = require("../utils/premarket");
+  const preMktOn      = premarket.enabled();
+  const preMktShow    = preMktOn && premarket.isPreMarket();
 
   const endpointsJson = JSON.stringify({
     PAPER: Object.fromEntries(strategies.map(s => [s.key, s.paperPrefix + '/status/data'])),
@@ -270,6 +287,15 @@ ${widgetsOn ? '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/cha
   .wallets { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(260px,100%), 1fr)); gap:14px; }
   .wallet { background:#0a1628; border:1px solid #1c2c47; border-left-width:4px; border-left-color:#3b82f6; border-radius:10px; padding:12px 16px; }
   .wallet#wallet-FYERS { border-left-color:#f59e0b; }
+  .pm { background:#0a1628; border:1px solid #1c2c47; border-left:4px solid #64748b; border-radius:10px; padding:10px 14px; margin-bottom:12px; }
+  .pm.up { border-left-color:#16a34a; } .pm.down { border-left-color:#dc2626; } .pm.flat { border-left-color:#eab308; }
+  .pm.up .trend-v { color:var(--dh-pos); } .pm.down .trend-v { color:var(--dh-neg); } .pm.flat .trend-v { color:#ca8a04; }
+  .pm-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(150px,100%), 1fr)); gap:6px 14px; margin-top:8px; }
+  .pm-k { font-size:0.62rem; color:#7d8aa3; text-transform:uppercase; letter-spacing:0.4px; }
+  .pm-v { font-size:0.85rem; font-weight:600; font-variant-numeric:tabular-nums; }
+  .pm-hint { font-size:0.74rem; color:#a5b4cb; margin-top:8px; }
+  :root[data-theme="light"] .pm { background:#fff !important; border-top-color:#e0e4ea; border-right-color:#e0e4ea; border-bottom-color:#e0e4ea; box-shadow:0 1px 3px rgba(0,0,0,0.06); }
+  :root[data-theme="light"] .pm-k { color:#5c6b7f; } :root[data-theme="light"] .pm-hint { color:#4b5769; }
   .w-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
   .w-broker { font-size:0.95rem; font-weight:700; letter-spacing:0.6px; color:#cbd5e1; }
   .w-sub { font-size:0.66rem; color:#7d8aa3; text-transform:uppercase; letter-spacing:0.4px; }
@@ -407,6 +433,16 @@ ${sidebar}
   <!-- Capital shortfall alert — filled by /realtime/capital. Entries are REFUSED
        when the pool runs dry; this is how you find out that one was. -->
   <div class="cap-alert" id="cap-alert" hidden></div>
+
+  ${preMktOn ? `<!-- ⓪ Pre-market analysis (/realtime/premarket) — weekdays before 9:15 IST;
+       hides itself at 9:15. -->
+  <section class="pm" id="premarket" aria-label="Pre-market analysis"${preMktShow ? '' : ' hidden'}>
+    <div class="w-head"><span class="w-broker">PRE-MARKET</span><span class="w-sub" id="pm-asof">hides at 9:15</span></div>
+    <div class="trend-v" id="pm-v">—</div>
+    <div class="trend-sub" id="pm-sub">Loading…</div>
+    <div class="pm-grid" id="pm-grid"></div>
+    <div class="pm-hint" id="pm-hint"></div>
+  </section>` : ''}
 
   <!-- ① One row: today's P&L (open + closed, one chip per market), broker
        money (/realtime/capital) and today's NIFTY trend (/realtime/trend). -->
@@ -1311,6 +1347,50 @@ async function loadOiTrend() {
 }
 loadOiTrend();
 setInterval(loadOiTrend, 60000);
+// PRE-MARKET card — /realtime/premarket once a minute, weekdays before 9:15 IST.
+function istMinsNow() { const d = new Date(Date.now() + 19800000); return { mins: d.getUTCHours() * 60 + d.getUTCMinutes(), dow: d.getUTCDay() }; }
+async function loadPreMarket() {
+  const box = document.getElementById('premarket');
+  if (!box) return;
+  const t = istMinsNow();
+  if (t.dow < 1 || t.dow > 5 || t.mins >= 9 * 60 + 15) { box.hidden = true; return; }
+  box.hidden = false;
+  if (document.hidden) return;
+  let d = null;
+  try { const r = await fetch('/realtime/premarket', { cache: 'no-store' }); if (r.ok) d = await r.json(); } catch (_) {}
+  if (!d) return;   // failed poll — keep the last good numbers
+  if (d.showCard === false) { box.hidden = true; return; }
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  if (!d.success) { box.className = 'pm'; set('pm-v', '—'); set('pm-sub', d.error || 'Pre-market data unavailable'); return; }
+  const n = v => v == null ? '—' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  const sg = v => (v >= 0 ? '+' : '') + n(v);
+  if (d.gapPts == null) {
+    box.className = 'pm';
+    set('pm-v', 'Waiting for pre-open');
+    set('pm-sub', 'The opening price shows from 9:08 (pre-open 9:00–9:08) · previous close ' + n(d.prev.close));
+  } else {
+    const word = d.gapType === 'GAP_UP' ? 'Gap-up' : d.gapType === 'GAP_DOWN' ? 'Gap-down' : 'Flat open';
+    box.className = 'pm ' + (d.bias === 'Bullish' ? 'up' : d.bias === 'Bearish' ? 'down' : 'flat');
+    set('pm-v', word + ' ' + sg(d.gapPts) + ' (' + sg(d.gapPct) + '%) · ' + d.bias);
+    set('pm-sub', 'Pre-open ' + n(d.price) + ' is ' + d.side + ' the CPR · previous close ' + n(d.prev.close));
+  }
+  set('pm-asof', d.prevDay.split('-').reverse().slice(0, 2).join('/') + ' levels · ' + d.asOf + ' · hides at 9:15');
+  const kv = (k, v) => '<div><div class="pm-k">' + k + '</div><div class="pm-v">' + v + '</div></div>';
+  document.getElementById('pm-grid').innerHTML =
+      kv('Prev high / low', n(d.prev.high) + ' / ' + n(d.prev.low))
+    + kv('Prev close', n(d.prev.close))
+    + kv('Pivot', n(d.pivot))
+    + kv('CPR (' + d.cprType + ' ' + d.cprPct + '%)', n(d.bc) + ' – ' + n(d.tc))
+    + kv('R1 / R2', n(d.r1) + ' / ' + n(d.r2))
+    + kv('S1 / S2', n(d.s1) + ' / ' + n(d.s2))
+    + kv('India VIX', n(d.vix) + (d.vixChgPct == null ? '' : ' (' + sg(d.vixChgPct) + '%)'));
+  set('pm-hint', d.cprType === 'narrow' ? 'Narrow CPR — a trending day is more likely. Watch for a break of ' + n(d.tc) + ' or ' + n(d.bc) + '.'
+    : d.cprType === 'wide' ? 'Wide CPR — a sideways day is more likely. Price may stay between ' + n(d.s1) + ' and ' + n(d.r1) + '.'
+    : 'Normal CPR. Above ' + n(d.tc) + ' leans up, below ' + n(d.bc) + ' leans down.');
+}
+loadPreMarket();
+setInterval(loadPreMarket, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPreMarket(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadOiTrend(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadTrend(); });
 

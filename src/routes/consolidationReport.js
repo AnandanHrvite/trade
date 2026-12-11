@@ -304,6 +304,9 @@ router.get("/", async (req, res) => {
   // Per-day OI trend from services/oiAnalytics' saved option-chain snapshots (NIFTY table only).
   let oiDays = {};
   try { oiDays = require("../services/oiAnalytics").summarizeDays() || {}; } catch (_) {}
+  // Per-day pre-market analysis from utils/premarket's day files (NIFTY table only).
+  let pmDays = {}, pmOn = false;
+  try { const pm = require("../utils/premarket"); pmOn = pm.enabled(); pmDays = pm.summarizeDays(); } catch (_) {}
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -595,6 +598,8 @@ const VIX_NOTE    = ${JSON.stringify(vixNote)};     // why the VIX column is emp
 const TL_STYLE    = '${trendStyle}'; // Settings → NIFTY Trend timeline style
 const TREND_DAYS  = ${JSON.stringify(trendDays).replace(/</g, "\\u003c")}; // { 'YYYY-MM-DD': NIFTY trend summary }
 const OI_DAYS     = ${JSON.stringify(oiDays).replace(/</g, "\\u003c")}; // { 'YYYY-MM-DD': OI trend summary }
+const PM_DAYS     = ${JSON.stringify(pmDays).replace(/</g, "\\u003c")}; // { 'YYYY-MM-DD': pre-market analysis }
+const PM_ON       = ${pmOn}; // Settings → Pre-market analysis
 const OI_ON       = ${(process.env.OIA_ENABLED || "true").toLowerCase() === "true"}; // Settings → Record OI Analytics
 const MODES = ${JSON.stringify(enabled.map(s => s.mode))};
 const MODE_LABEL = ${JSON.stringify(Object.fromEntries(enabled.map(s => [s.mode, s.label])))};
@@ -620,6 +625,22 @@ function fmtTrend(day){
   const top=order[0], w=k=>TREND_WORD[k]||k;
   return '<span style="color:'+(TREND_COLOR[top]||'inherit')+';font-weight:600">'+esc(w(top))+' '+s.mix[top]+'%</span>'
     +'<br><span class="cnt">close '+esc(w(s.last.trend))+'</span>';
+}
+// Pre-market of a day: the opening gap coloured by where the open sat vs the CPR
+// (above = Bullish, below = Bearish, inside = Sideways), then the CPR width.
+function fmtPm(day){
+  const a=PM_DAYS[day];
+  if(!a) return '<span class="muted">—</span>';
+  const col={ Bullish:'#10b981', Bearish:'#ef4444', Sideways:'#ca8a04' }[a.bias]||'inherit';
+  const top=a.gapPct==null ? '<span class="muted">no open</span>'
+    : '<span style="color:'+col+';font-weight:600">'+(a.gapType==='GAP_UP'?'Gap-up':a.gapType==='GAP_DOWN'?'Gap-down':'Flat')+' '+(a.gapPct>=0?'+':'')+a.gapPct+'%</span>';
+  return top+'<br><span class="cnt">'+(a.side?esc(a.side)+' CPR · ':'')+esc(a.cprType)+' CPR</span>';
+}
+function pmTitle(day){
+  const a=PM_DAYS[day]; if(!a) return '';
+  return 'Prev H/L/C '+a.prev.high+' / '+a.prev.low+' / '+a.prev.close
+    +(a.price!=null?' · '+a.priceSource+' '+a.price+' ('+(a.gapPts>=0?'+':'')+a.gapPts+' pts) → '+a.bias:'')
+    +' · CPR '+a.bc+'–'+a.tc+' ('+a.cprPct+'%) · Pivot '+a.pivot+' · R1 '+a.r1+' · S1 '+a.s1+(a.vix!=null?' · VIX '+a.vix:'');
 }
 // OI trend of a day: the signal it held most of the day, then the close.
 const OI_WORD  = { Bullish:'Bullish ▲', Bearish:'Bearish ▼', Sideways:'Sideways ◆' };
@@ -897,9 +918,11 @@ function dayTable(title, gModes, gArr, showVix, showTrend){
   };
   // OI Trend sits beside NIFTY Trend, and only once any OI day has been saved.
   const showOi = showTrend && (OI_ON || Object.keys(OI_DAYS).length>0);
+  // Pre-Market sits before NIFTY Trend, while the Setting is on or any day has been saved.
+  const showPm = showTrend && (PM_ON || Object.keys(PM_DAYS).length>0);
   const tradesTh = ' title="Trades taken · winners · losers · share of trades that won">Trades · W / L · Win %</th>';
 
-  let thead='<tr><th class="skip-col fz fz-skip"'+span+' title="Tick a day to leave it out of the totals">Skip</th><th class="fz fz-date"'+span+'>Date</th>'+(showVix?'<th'+span+'>VIX</th>':'')+(showTrend?'<th'+span+' title="NIFTY 50 trend on 5-min candles (SuperTrend, EMA 9/21, +DI/−DI, day open; ADX under 20 = sideways). Hover or tap a cell for the timeline of the day.">NIFTY Trend</th>':'')+(showOi?'<th'+span+' title="Option-chain OI trend the day held most of the time (with %), and the trend at the close below it. Put OI change vs Call OI change (ATM±7). Hover or tap a cell for the timeline of the day. More Put change = Bullish, more Call change = Bearish; a gap under 30 % = Sideways.">OI Trend</th>':'');
+  let thead='<tr><th class="skip-col fz fz-skip"'+span+' title="Tick a day to leave it out of the totals">Skip</th><th class="fz fz-date"'+span+'>Date</th>'+(showVix?'<th'+span+'>VIX</th>':'')+(showPm?'<th'+span+' title="Opening gap vs the previous close (pre-open / 9:15 open), coloured by where the open sat vs the CPR: above = Bullish, below = Bearish, inside = Sideways. Below it: the CPR position and width (narrow = trending day more likely, wide = sideways). Hover a cell for the levels.">Pre-Market</th>':'')+(showTrend?'<th'+span+' title="NIFTY 50 trend on 5-min candles (SuperTrend, EMA 9/21, +DI/−DI, day open; ADX under 20 = sideways). Hover or tap a cell for the timeline of the day.">NIFTY Trend</th>':'')+(showOi?'<th'+span+' title="Option-chain OI trend the day held most of the time (with %), and the trend at the close below it. Put OI change vs Call OI change (ATM±7). Hover or tap a cell for the timeline of the day. More Put change = Bullish, more Call change = Bearish; a gap under 30 % = Sideways.">OI Trend</th>':'');
   if(grouped){
     for(let i=0;i<gModes.length;){
       const grp=COL_GROUP[gModes[i]]||''; let n=0;
@@ -921,7 +944,7 @@ function dayTable(title, gModes, gArr, showVix, showTrend){
     const off = SKIP.has(g.date);
     let row='<td class="skip-col fz fz-skip"><label><input type="checkbox" data-skip="'+esc(g.date)+'"'+(off?' checked':'')
       +' aria-label="Skip '+esc(prettyDate(g.date))+'"/></label></td>'
-      +'<td class="fz fz-date"><span class="fzc">'+esc(prettyDate(g.date))+'</span></td>'+(showVix?'<td>'+fmtVix(dayVix)+'</td>':'')+(showTrend?(TREND_DAYS[g.date]?'<td class="trend-cell" data-trend="'+esc(g.date)+'" tabindex="0">':'<td>')+fmtTrend(g.date)+'</td>':'')+(showOi?((OI_DAYS[g.date]&&OI_DAYS[g.date].timeline&&OI_DAYS[g.date].timeline.length)?'<td class="trend-cell" data-trend="oi:'+esc(g.date)+'" tabindex="0">':'<td>')+fmtOi(g.date)+'</td>':'');
+      +'<td class="fz fz-date"><span class="fzc">'+esc(prettyDate(g.date))+'</span></td>'+(showVix?'<td>'+fmtVix(dayVix)+'</td>':'')+(showPm?'<td'+(PM_DAYS[g.date]?' title="'+esc(pmTitle(g.date))+'"':'')+'>'+fmtPm(g.date)+'</td>':'')+(showTrend?(TREND_DAYS[g.date]?'<td class="trend-cell" data-trend="'+esc(g.date)+'" tabindex="0">':'<td>')+fmtTrend(g.date)+'</td>':'')+(showOi?((OI_DAYS[g.date]&&OI_DAYS[g.date].timeline&&OI_DAYS[g.date].timeline.length)?'<td class="trend-cell" data-trend="oi:'+esc(g.date)+'" tabindex="0">':'<td>')+fmtOi(g.date)+'</td>':'');
     for(const mo of gModes){
       const c=g.modes[mo];
       if(!c || !c.n){ row+='<td class="muted'+(firstOf[mo]?' grp-first':'')+'">—</td>'; continue; }
@@ -944,7 +967,7 @@ function dayTable(title, gModes, gArr, showVix, showTrend){
   // totals footer — VIX averaged across this table's kept days that have a reading
   const vixVals = days.filter(g=>!SKIP.has(g.date)).map(g => VIX_BY_DATE[g.date]).filter(v => v != null);
   const avgVix  = vixVals.length ? vixVals.reduce((s,v)=>s+v,0)/vixVals.length : null;
-  let foot='<tr><td class="skip-col fz fz-skip"></td><td class="fz fz-date"><b>TOTAL</b></td>'+(showVix?'<td>'+fmtVix(avgVix)+'</td>':'')+(showTrend?'<td></td>':'')+(showOi?'<td></td>':'');
+  let foot='<tr><td class="skip-col fz fz-skip"></td><td class="fz fz-date"><b>TOTAL</b></td>'+(showVix?'<td>'+fmtVix(avgVix)+'</td>':'')+(showPm?'<td></td>':'')+(showTrend?'<td></td>':'')+(showOi?'<td></td>':'');
   for(const mo of gModes){
     const c=totByMode[mo];
     if(!c || !c.n){ foot+='<td class="muted'+(firstOf[mo]?' grp-first':'')+'">—</td>'; continue; }
