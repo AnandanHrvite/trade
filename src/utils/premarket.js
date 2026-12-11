@@ -7,7 +7,7 @@
  *   (BC = (H+L)/2, TC = 2P − BC). CPR width under 0.25 % of P = narrow (a
  *   trending day is more likely), over 0.5 % = wide (a sideways day is more likely).
  * Plus the opening gap: the pre-open price (9:00–9:08, from the live quote) or,
- * from 9:15, today's real open — vs the previous close — and where it sits
+ * from 9:16, today's real open — vs the previous close — and where it sits
  * against the CPR (above TC → Bullish, below BC → Bearish, inside → Sideways).
  * India VIX from the live quote.
  *
@@ -103,10 +103,12 @@ async function compute({ now = new Date() } = {}) {
       } catch (err) { console.warn(`[PreMarket] quote failed: ${err.message}`); }
 
       const lv = levels(prev);
-      // From 9:15 the real open; 9:00–9:15 the pre-open price. A quote still
-      // equal to the previous close means pre-open has not printed yet.
+      // From 9:16 the real open (in the 9:15 minute the quote may still carry
+      // the last session's open, and an "open" save is final); before that the
+      // pre-open price. A quote still equal to the previous close means
+      // pre-open has not printed yet.
       let price = null, priceSource = null;
-      if (t.mins >= OPEN_MIN) {
+      if (t.mins > OPEN_MIN) {
         const o = (nifty && nifty.open_price > 0) ? nifty.open_price : (todayBar && todayBar.open);
         if (o > 0) { price = o; priceSource = "open"; }
       } else if (t.mins >= PREOPEN_MIN && nifty && nifty.lp > 0 && r2(nifty.lp) !== r2(prev.close)) {
