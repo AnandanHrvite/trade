@@ -200,7 +200,7 @@ function splitIntoMonths(from, to) {
  * @param {Function} rawFetcher   - fetchCandles(symbol, res, from, to)
  * @param {boolean}  [skipCache]
  * @param {Function} [onProgress] - called with { phase, pct } during fetch
- * @param {Function} [oldMonthFetcher] - second source for months Fyers refuses;
+ * @param {Function} [oldMonthFetcher] - second source (Upstox), tried before Fyers;
  *                                 returns null for months that are not its own
  */
 async function fetchCandlesSmartCache(symbol, resolution, from, to, rawFetcher, skipCache = false, onProgress, oldMonthFetcher) {
@@ -233,7 +233,7 @@ async function fetchCandlesSmartCache(symbol, resolution, from, to, rawFetcher, 
       }
     }
 
-    // Too old for Fyers → second source. Must come before the planCutoff skip.
+    // Second source (Upstox) first. Must come before the planCutoff skip.
     if (!monthCandles && oldMonthFetcher && !oldSourceDown) {
       try {
         const old = await oldMonthFetcher(symbol, resolution, mFrom, mTo);

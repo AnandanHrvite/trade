@@ -18,7 +18,17 @@ const N = upstox.NIFTY_SYMBOL;
 const bar = (date) => ({ time: Math.floor(Date.parse(`${date}T09:15:00+05:30`) / 1000), open: 1, high: 2, low: 1, close: 2, volume: 0 });
 
 (async () => {
-  // Scope: NIFTY only, 2022 up to Fyers' own limit.
+  // Settings → Backtest Candle Source = upstox (the default): every index month from 2022.
+  delete process.env.BACKTEST_CANDLE_SOURCE;
+  assert.strictEqual(upstox.covers(N, "5", upstox.fyersOldestDay()), true);
+  assert.strictEqual(upstox.covers("NSE:NIFTYBANK-INDEX", "5", "2026-11-01"), true);
+  assert.strictEqual(upstox.covers("BSE:SENSEX-INDEX", "15", "2026-11-01"), true);
+  assert.strictEqual(upstox.covers("NSE:SAIL-EQ", "5", "2026-11-01"), false, "stocks stay on Fyers");
+  assert.strictEqual(upstox.covers(N, "5", "2021-12-01"), false);
+  assert.strictEqual(upstox.covers(N, "D", "2023-01-01"), false);
+
+  // = fyers: NIFTY only, 2022 up to Fyers' own limit.
+  process.env.BACKTEST_CANDLE_SOURCE = "fyers";
   assert.strictEqual(upstox.covers(N, "5", "2022-01-01"), true);
   assert.strictEqual(upstox.covers(N, 5, "2021-12-01"), false);
   assert.strictEqual(upstox.covers(N, "5", upstox.fyersOldestDay()), false);

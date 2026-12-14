@@ -1,10 +1,14 @@
 /**
- * upstoxHistory.js — old NIFTY 50 intraday candles from Upstox (free, no login)
+ * upstoxHistory.js — index intraday candles from Upstox (free, no login)
  * ─────────────────────────────────────────────────────────────────────────────
- * Fyers' Standard plan serves only ~1 year of intraday history. Upstox's public
- * historical-candle endpoint serves NIFTY 50 back to January 2022 without a
- * token. Used for BACKTESTS only, and only for months Fyers refuses; everything
- * newer, and everything live/paper, still comes from Fyers.
+ * Upstox's public historical-candle endpoint serves index candles back to
+ * January 2022 without a token. Used for BACKTESTS only; everything live/paper
+ * still comes from Fyers. Settings → Backtest Candle Source picks how much:
+ *   upstox (default) — every NIFTY / BANK NIFTY / SENSEX month, so backtests
+ *                      spend none of the Fyers daily request budget.
+ *   fyers            — only the old NIFTY months Fyers' Standard plan refuses
+ *                      (it serves ~1 year of intraday).
+ * If Upstox fails or has nothing for a month, the backtest falls back to Fyers.
  *
  * Months land in the same backtest_cache files every backtest already reads, so
  * each one is downloaded once and then kept.
@@ -15,7 +19,12 @@ const https = require("https");
 const backtestCache = require("./backtestCache");
 
 const NIFTY_SYMBOL = "NSE:NIFTY50-INDEX";
-const UPSTOX_KEY   = encodeURIComponent("NSE_INDEX|Nifty 50");
+const UPSTOX_KEYS  = {                              // Fyers symbol → Upstox instrument key
+  [NIFTY_SYMBOL]:        "NSE_INDEX|Nifty 50",
+  "NSE:NIFTYBANK-INDEX": "NSE_INDEX|Nifty Bank",
+  "BSE:SENSEX-INDEX":    "BSE_INDEX|SENSEX",
+};
+const BASE_URL     = "https://api.upstox.com/v3/historical-candle";
 const OLDEST_MONTH = "2022-01-01";                  // Upstox has no intraday before this
 const RESOLUTIONS  = ["1", "2", "3", "5", "10", "15"]; // 1 month per request for 1–15 min
 const PREFILL_RESOLUTIONS = ["3", "5", "15"];        // what the strategies run on
@@ -29,10 +38,20 @@ function fyersOldestDay() {
   return d.toISOString().slice(0, 10);
 }
 
-/** True when this month must come from Upstox (Fyers would refuse or trim it). */
+function todayIST() {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+/** Settings → Backtest Candle Source. Read on every call so a save applies at once. */
+function upstoxFirst() {
+  return String(process.env.BACKTEST_CANDLE_SOURCE || "upstox").trim().toLowerCase() !== "fyers";
+}
+
+/** True when this month should come from Upstox. */
 function covers(symbol, resolution, from) {
-  return symbol === NIFTY_SYMBOL && RESOLUTIONS.includes(String(resolution))
-    && from >= OLDEST_MONTH && from < fyersOldestDay();
+  if (!RESOLUTIONS.includes(String(resolution)) || from < OLDEST_MONTH) return false;
+  if (upstoxFirst()) return !!UPSTOX_KEYS[symbol];
+  return symbol === NIFTY_SYMBOL && from < fyersOldestDay();   // only what Fyers refuses
 }
 
 function getJson(url) {
@@ -52,31 +71,45 @@ function getJson(url) {
   });
 }
 
-/** Upstox rows → the repo's candle shape: regular session only, oldest first. */
+/** Upstox rows → the repo's candle shape: regular session only, oldest first, one per time. */
 function toCandles(rows) {
+  const seen = new Set();
   return (rows || [])
     .filter((r) => { const hhmm = String(r[0]).slice(11, 16); return hhmm >= "09:15" && hhmm < "15:30"; })
     .map(([ts, open, high, low, close, volume]) =>
       ({ time: Math.floor(Date.parse(ts) / 1000), open, high, low, close, volume: volume || 0 }))
+    .filter((c) => !seen.has(c.time) && seen.add(c.time))
     .sort((a, b) => a.time - b.time);
+}
+
+/** One Upstox candle request, 3 tries. Returns the raw rows; throws on failure. */
+async function getRows(url, label) {
+  let json;
+  for (let attempt = 1; ; attempt++) {
+    try { json = await getJson(url); break; } catch (err) {
+      if (attempt >= 3) throw new Error(`Upstox history ${label}: ${err.message}`);
+      await new Promise((r) => setTimeout(r, 1500 * attempt));
+    }
+  }
+  if (json.status !== "success") throw new Error(`Upstox history ${label}: status ${json.status}`);
+  return (json.data && json.data.candles) || [];
 }
 
 /**
  * One calendar month of candles. Returns null when this month is not Upstox's to
- * serve (wrong symbol, too new, too old). Throws on a network/API failure.
+ * serve (wrong symbol, too old, or not chosen in Settings). Throws on a
+ * network/API failure. The history endpoint stops at the last full session, so a
+ * month that includes today also asks the intraday endpoint for today's bars.
  */
 async function fetchMonth(symbol, resolution, from, to) {
   if (!covers(symbol, resolution, from)) return null;
-  const url = `https://api.upstox.com/v3/historical-candle/${UPSTOX_KEY}/minutes/${resolution}/${to}/${from}`;
-  let json;
-  for (let attempt = 1; ; attempt++) {
-    try { json = await getJson(url); break; } catch (err) {
-      if (attempt >= 3) throw new Error(`Upstox history ${resolution}m ${from}→${to}: ${err.message}`);
-      await new Promise((r) => setTimeout(r, 1500 * attempt));
-    }
+  const key = encodeURIComponent(UPSTOX_KEYS[symbol]);
+  const rows = await getRows(`${BASE_URL}/${key}/minutes/${resolution}/${to}/${from}`, `${resolution}m ${from}→${to}`);
+  const today = todayIST();
+  if (from <= today && to >= today) {
+    rows.push(...await getRows(`${BASE_URL}/intraday/${key}/minutes/${resolution}`, `${resolution}m today`));
   }
-  if (json.status !== "success") throw new Error(`Upstox history ${resolution}m ${from}→${to}: status ${json.status}`);
-  return toCandles(json.data && json.data.candles);
+  return toCandles(rows);
 }
 
 /**
@@ -124,4 +157,4 @@ function start() {
   setTimeout(() => { prefill(); }, 60000).unref();
 }
 
-module.exports = { fetchMonth, prefill, start, covers, toCandles, hasFullMonth, fyersOldestDay, NIFTY_SYMBOL };
+module.exports = { fetchMonth, prefill, start, covers, toCandles, hasFullMonth, fyersOldestDay, NIFTY_SYMBOL, UPSTOX_KEYS };
