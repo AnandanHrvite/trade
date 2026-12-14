@@ -140,4 +140,4 @@ function logAs(src, msg, level) {
   capture(LEVEL_MAP[method], [msg], src || null);
 }
 
-module.exports = { logStore, logEvents, logArchive, logAs };
+module.exports = { logStore, logEvents, logArchive, logAs, callerSrc };

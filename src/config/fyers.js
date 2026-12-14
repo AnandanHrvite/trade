@@ -41,17 +41,25 @@ function _paceInt(raw, dflt, min, max) {
   const v = parseInt(raw || "", 10);
   return Number.isFinite(v) && v >= min && v <= max ? v : dflt;
 }
-const _pace = { stamps: [], chain: Promise.resolve(), day: null, count: 0, heldLogAt: 0 };
+const _pace = { stamps: [], chain: Promise.resolve(), day: null, count: 0, heldLogAt: 0, byCaller: {} };
 
 // The day's count survives a restart (deploys land mid-session), so the daily
 // pace below is measured against what Fyers has really seen today.
 const _PACE_FILE = path.join(require("os").homedir(), "trading-data", ".fyers_req_count.json");
 try {
   const saved = JSON.parse(fs.readFileSync(_PACE_FILE, "utf-8"));
-  if (saved && saved.day === todayIST()) { _pace.day = saved.day; _pace.count = saved.count || 0; }
+  if (saved && saved.day === todayIST()) {
+    _pace.day = saved.day; _pace.count = saved.count || 0;
+    if (saved.byCaller && typeof saved.byCaller === "object") _pace.byCaller = saved.byCaller;
+  }
 } catch (_) { /* no file yet */ }
 function _paceSave() {
-  fs.writeFile(_PACE_FILE, JSON.stringify({ day: _pace.day, count: _pace.count }), () => {});
+  fs.writeFile(_PACE_FILE, JSON.stringify({ day: _pace.day, count: _pace.count, byCaller: _pace.byCaller }), () => {});
+}
+// Who spends the day's budget: "getHistory:itm20Scalp 310 · getQuotes:pa 120 …".
+function _topCallers(n) {
+  return Object.entries(_pace.byCaller).sort((a, b) => b[1] - a[1]).slice(0, n || 12)
+    .map(([k, v]) => `${k} ${v}`).join(" · ");
 }
 
 // Daily pace: requests are spread from 09:00 IST to the close of the latest
@@ -95,8 +103,13 @@ function _dailyWaitMs(perDay) {
   const needMin = _DAY_OPEN_MIN + ((_pace.count + 1 - burst) / (budget - burst)) * span;
   return Math.max(1000, (needMin - nowMin) * 60000);
 }
-function _paceSlot(name, maxWaitMs) {
+function _paceSlot(name, maxWaitMs, caller) {
   const queuedAt = Date.now();
+  // Taken now, while the caller's frames are still on the stack.
+  if (caller === undefined) {
+    try { caller = require("../services/logger").callerSrc(); } catch (_) { caller = null; }
+  }
+  const tag = `${name}:${caller || "untagged"}`;
   const turn = _pace.chain.then(async () => {
     for (;;) {
       const now = Date.now();
@@ -108,7 +121,7 @@ function _paceSlot(name, maxWaitMs) {
       // account (~750 option-chain calls a day), and the plan stops at 5,000.
       const perDay = _paceInt(process.env.FYERS_MAX_REQ_PER_DAY, 4200, 100, 1000000);
       const day = todayIST();
-      if (_pace.day !== day) { _pace.day = day; _pace.count = 0; }
+      if (_pace.day !== day) { _pace.day = day; _pace.count = 0; _pace.byCaller = {}; }
       const n = _pace.stamps.length;
       let waitMs = _dailyWaitMs(perDay);
       if (n >= perMin) waitMs = Math.max(waitMs, 60000 - (now - _pace.stamps[n - perMin]));
@@ -116,10 +129,12 @@ function _paceSlot(name, maxWaitMs) {
       if (waitMs <= 0) {
         _pace.stamps.push(now);
         _pace.count++;
+        _pace.byCaller[tag] = (_pace.byCaller[tag] || 0) + 1;
         if (_pace.count % 25 === 0) _paceSave();
         if (_pace.count === Math.floor(perDay * 0.85)) {
           console.warn(`⚠️ [Fyers] ${_pace.count} data requests used today — the Standard plan stops at 5,000`);
         }
+        if (_pace.count % 500 === 0) console.log(`📊 [Fyers] ${_pace.count} requests today — top callers: ${_topCallers(12)}`);
         return;
       }
       if (waitMs >= 60000 && now - _pace.heldLogAt > 600000) {
