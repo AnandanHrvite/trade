@@ -647,6 +647,65 @@ check("the paper routes take their shared calls from marketData, not the broker"
   }
 });
 
+// ── Once-per-bar candles (strategies that read only closed bars) ───────────
+
+// T_MKT is 11:00:00 IST — a 5-min bar boundary. Bars up to 10:55 are closed.
+const BAR_SEC = T_MKT / 1000;
+const todayBars = (withJustClosed) => candles(withJustClosed ? 21 : 20, BAR_SEC - 21 * 300).concat([{ time: BAR_SEC, open: 1, high: 1, low: 1, close: 1, volume: 0 }]);
+
+check("once-per-bar: a second strategy in the same bar reuses the first download", async () => {
+  const calls = stubHistory(5, () => todayBars(true));
+  Date.now = () => T_MKT + 5200;
+  const a = await md.fetchCandlesOncePerBar("NSE:NIFTY50-INDEX", "5", "2026-11-11", "2026-11-11", { lagMs: 5000 });
+  Date.now = () => T_MKT + 6100;
+  const b = await md.fetchCandlesOncePerBar("NSE:NIFTY50-INDEX", "5", "2026-11-11", "2026-11-11", { lagMs: 5000 });
+  assert.strictEqual(calls.length, 1, "second caller downloaded again");
+  assert.deepStrictEqual(a, b);
+  b[0].close = -1;
+  const c = await md.fetchCandlesOncePerBar("NSE:NIFTY50-INDEX", "5", "2026-11-11", "2026-11-11", { lagMs: 5000 });
+  assert.notStrictEqual(c[0].close, -1, "callers share one array");
+});
+
+check("once-per-bar: no reuse when the copy lacks the bar that just closed", async () => {
+  const calls = stubHistory(5, () => todayBars(false));
+  Date.now = () => T_MKT + 5200;
+  await md.fetchCandlesOncePerBar("NSE:NIFTY50-INDEX", "5", "2026-11-11", "2026-11-11", { lagMs: 5000 });
+  await md.fetchCandlesOncePerBar("NSE:NIFTY50-INDEX", "5", "2026-11-11", "2026-11-11", { lagMs: 5000 });
+  assert.strictEqual(calls.length, 2);
+});
+
+check("once-per-bar: no reuse in the next bar, or for a caller that waits longer", async () => {
+  const calls = stubHistory(5, () => todayBars(true));
+  Date.now = () => T_MKT + 2000;   // a 2 s-lag caller fetches first
+  await md.fetchCandlesOncePerBar("NSE:NIFTY50-INDEX", "5", "2026-11-11", "2026-11-11", { lagMs: 2000 });
+  Date.now = () => T_MKT + 5200;   // a 5 s-lag caller would not have asked that early
+  await md.fetchCandlesOncePerBar("NSE:NIFTY50-INDEX", "5", "2026-11-11", "2026-11-11", { lagMs: 5000 });
+  assert.strictEqual(calls.length, 2, "a too-early copy was reused");
+  Date.now = () => T_MKT + 300000 + 5200;   // next bar
+  await md.fetchCandlesOncePerBar("NSE:NIFTY50-INDEX", "5", "2026-11-11", "2026-11-11", { lagMs: 5000 });
+  assert.strictEqual(calls.length, 3, "a copy from the previous bar was reused");
+});
+
+check("once-per-bar: MARKET_DATA_SHARED=false downloads every time", async () => {
+  process.env.MARKET_DATA_SHARED = "false";
+  const calls = stubHistory(5, () => todayBars(true));
+  Date.now = () => T_MKT + 5200;
+  await md.fetchCandlesOncePerBar("NSE:NIFTY50-INDEX", "5", "2026-11-11", "2026-11-11", { lagMs: 5000 });
+  await md.fetchCandlesOncePerBar("NSE:NIFTY50-INDEX", "5", "2026-11-11", "2026-11-11", { lagMs: 5000 });
+  assert.strictEqual(calls.length, 2);
+});
+
+check("the merged quote call is named for the request counter, then the name is cleared", async () => {
+  const tags = [];
+  const origTag = fyers.tagNextRequest;
+  fyers.tagNextRequest = (t) => tags.push(t);
+  try {
+    stubQuotes(5);
+    await Promise.all([md.getQuotes(["NSE:A"]), md.getQuotes(["NSE:B"], { maxAgeMs: 30000 })]);
+  } finally { fyers.tagNextRequest = origTag; }
+  assert.deepStrictEqual(tags, ["untagged+untagged:check", null]);
+});
+
 check("Start All runs a bounded pool, not one start after another", () => {
   // The Start All button lives on the Dashboard page, rendered by routes/dashboard.js.
   const app = fs.readFileSync(path.join(SRC, "routes/dashboard.js"), "utf8");

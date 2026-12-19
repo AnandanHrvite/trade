@@ -434,6 +434,42 @@ function fetchCandles(symbol, resolution, from, to, opts) {
   });
 }
 
+/**
+ * Today's bars for strategies that read only CLOSED bars, shared inside one bar.
+ * Strategies that refresh their spot series once per bar, a few seconds after it
+ * closes, used to each download the same series (same symbol, resolution and
+ * range) a second or two apart — one Fyers request per strategy per bar. Here
+ * the first caller's download serves the rest for the remainder of that bar, but
+ * only when it is exactly what they would have fetched themselves:
+ *   · it was taken in the same bar the caller is in now;
+ *   · it was taken at least `lagMs` after that bar opened — no earlier than the
+ *     caller itself would have asked (its own HISTORY_LAG_MS);
+ *   · it already holds the bar that just closed.
+ * Otherwise the caller downloads as before. The array is returned as Fyers sent
+ * it, so callers see the same shape (and emptiness) as a direct call — but the
+ * forming bar of a shared copy can be seconds old: callers must read only bars
+ * before the current one, as the routes using this already do.
+ *
+ * @param {object} [o]  { lagMs } — the caller's delay after a bar closes (default 5000)
+ */
+function fetchCandlesOncePerBar(symbol, resolution, from, to, o = {}) {
+  const resMs = _resMs(resolution);
+  if (!_active() || resMs == null || resMs >= 86400000) return fetchCandles(symbol, resolution, from, to);
+  const lagMs = Number.isFinite(o.lagMs) && o.lagMs >= 0 ? o.lagMs : 5000;
+  const bucketOf = (ms) => Math.floor(ms / resMs) * resMs;
+  const fetchedAt = Date.now();
+  const key = `oncePerBar:${symbol}|${String(resolution)}|${String(from)}|${String(to)}`;
+  return share(key, () => fetchCandles(symbol, resolution, from, to), {
+    ttlMs: ttlMs() === 0 ? 0 : resMs,   // MARKET_DATA_TTL_SEC=0 still turns caching off
+    cacheIf: (v) => {
+      if (!Array.isArray(v) || !v.length) return false;
+      const lastClosedSec = (bucketOf(fetchedAt) - resMs) / 1000;
+      return v.some((b) => b && Number(b.time) === lastClosedSec);
+    },
+    reusable: (entry, now) => bucketOf(entry.at) === bucketOf(now) && entry.at - bucketOf(entry.at) >= lagMs,
+  });
+}
+
 // ── Quote hub ───────────────────────────────────────────────────────────────
 //
 // fyers.getQuotes, batched. Requests arriving within MARKET_DATA_QUOTE_BATCH_MS
@@ -501,7 +537,12 @@ async function _flushBatch(batch) {
     const at = Date.now();
     let resp, err, threw = false;
     _qStats.upstream++;
-    try { resp = await fyers.getQuotes(chunk); } catch (e) { err = e; threw = true; }
+    try {
+      let pr;
+      _tagNext(fyers, Array.from(batch.callers).sort().join("+"));
+      try { pr = fyers.getQuotes(chunk); } finally { _tagNext(fyers, null); }
+      resp = await pr;
+    } catch (e) { err = e; threw = true; }
     const ok = !threw && resp && resp.s === "ok" && Array.isArray(resp.d);
     const byName = new Map();
     if (ok) {
@@ -520,15 +561,22 @@ async function _flushBatch(batch) {
   }));
 }
 
-function _enqueueQuote(sym) {
+// Names the strategies behind the next broker call for the request counter in
+// config/fyers.js. A stubbed broker (tests) may not have the hook — skip it then.
+function _tagNext(fyers, tag) {
+  if (fyers && typeof fyers.tagNextRequest === "function") fyers.tagNextRequest(tag);
+}
+
+function _enqueueQuote(sym, who) {
   if (!_qPending) {
-    _qPending = { syms: [], waiters: new Map() };
+    _qPending = { syms: [], waiters: new Map(), callers: new Set() };
     // Deliberately NOT unref'd — every waiter in the batch depends on this timer.
     setTimeout(() => { _flushQuotes().catch(() => {}); }, quoteBatchMs());
   }
   let resolve;
   const p = new Promise((r) => { resolve = r; });
   _qPending.syms.push(sym);
+  _qPending.callers.add(who);
   _qPending.waiters.set(sym, resolve);
   _qInflight.set(sym, p);
   p.then(() => { if (_qInflight.get(sym) === p) _qInflight.delete(sym); });
@@ -570,6 +618,17 @@ async function _hubRequest(list, opts) {
   _qStats.requests++;
   const maxAgeMs = opts && opts.maxAgeMs > 0 ? opts.maxAgeMs : 0;
   const now = Date.now();
+  // Who asked, for the Fyers request counter ("getQuotes:emaRsiSt"). Read while
+  // the caller's frames are still on the stack; ":check" marks a contract check.
+  let _who;
+  const whoAsked = () => {
+    if (_who === undefined) {
+      let src = null;
+      try { src = require("./logger").callerSrc(); } catch (_) {}
+      _who = (src && src !== "marketData" ? src : "untagged") + (maxAgeMs ? ":check" : "");
+    }
+    return _who;
+  };
   const parts = await Promise.all(list.map((sym) => {
     if (maxAgeMs) {
       const r = _qRecent.get(sym);
@@ -577,7 +636,7 @@ async function _hubRequest(list, opts) {
     }
     const inflight = _qInflight.get(sym);
     if (inflight) { _qStats.joined++; return inflight; }
-    return _enqueueQuote(sym);
+    return _enqueueQuote(sym, whoAsked());
   }));
 
   // The upstream call was exactly this request → its raw outcome IS the direct one.
@@ -600,7 +659,8 @@ async function _hubRequest(list, opts) {
     return deepCopy(whole.resp);
   }
   _qStats.fallbacks++;
-  return fyers.getQuotes(list);
+  _tagNext(fyers, whoAsked());
+  try { return fyers.getQuotes(list); } finally { _tagNext(fyers, null); }
 }
 
 // ── Introspection / tests ───────────────────────────────────────────────────
@@ -629,6 +689,7 @@ module.exports = {
   sharedOptionChainExpiry,
   // history
   fetchCandles,
+  fetchCandlesOncePerBar,
   // quotes
   getQuotes,
   // primitives + config

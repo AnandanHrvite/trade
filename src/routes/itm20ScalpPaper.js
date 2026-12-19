@@ -476,9 +476,10 @@ function _noteHistoryFailure(why) {
 function _todayIst() { return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); }
 
 async function _fetchSpotToday() {
-  const { fetchCandles } = require("../services/marketData");
+  // Shared with any other strategy on the same symbol + bar size: one download per bar.
+  const { fetchCandlesOncePerBar } = require("../services/marketData");
   const today = _todayIst();
-  return fetchCandles(SPOT(), String(RES_MIN), today, today);
+  return fetchCandlesOncePerBar(SPOT(), String(RES_MIN), today, today, { lagMs: _historyLagMs() });
 }
 async function _fetchWarmupBars() {
   const { fetchCandles } = require("../services/marketData");

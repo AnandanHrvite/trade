@@ -103,8 +103,15 @@ function _dailyWaitMs(perDay) {
   const needMin = _DAY_OPEN_MIN + ((_pace.count + 1 - burst) / (budget - burst)) * span;
   return Math.max(1000, (needMin - nowMin) * 60000);
 }
+// A shared call (the quote hub's merged batch) is made from marketData, so the
+// stack names marketData, not the strategies that asked. The hub names them here,
+// just before the call; the next slot taken uses that name, then it is cleared.
+let _nextCaller = null;
+function _tagNextRequest(tag) { _nextCaller = tag || null; }
 function _paceSlot(name, maxWaitMs, caller) {
   const queuedAt = Date.now();
+  if (caller === undefined && _nextCaller) caller = _nextCaller;
+  _nextCaller = null;
   // Taken now, while the caller's frames are still on the stack.
   if (caller === undefined) {
     try { caller = require("../services/logger").callerSrc(); } catch (_) { caller = null; }
@@ -241,5 +248,7 @@ module.exports.clearFyersToken = clearFyersToken;
 // For a Fyers data request made outside the SDK: await paceSlot(name[, maxWaitMs])
 // before sending. It throws when no slot frees up within the wait.
 module.exports.paceSlot = _paceSlot;
+// Name the caller(s) of the very next data request — see _tagNextRequest above.
+module.exports.tagNextRequest = _tagNextRequest;
 // Tests only.
 module.exports._paceInternals = { dailyWaitMs: _dailyWaitMs, state: _pace, resetCloseMemo: () => { _closeMemo = { at: 0, min: _MCX_CLOSE_MIN }; } };

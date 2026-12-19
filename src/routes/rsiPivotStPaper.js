@@ -481,11 +481,12 @@ function _noteHistoryFailure(why) {
   }
 }
 
-/** Today's spot bars at the strategy resolution. Uncached — today is live. */
+/** Today's spot bars at the strategy resolution — fetched fresh each bar, shared within it. */
 async function _fetchSpotToday() {
-  const { fetchCandles } = require("../services/marketData");
+  // Shared with any other strategy on the same symbol + bar size: one download per bar.
+  const { fetchCandlesOncePerBar } = require("../services/marketData");
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  return fetchCandles(SPOT(), String(_resMin()), today, today);
+  return fetchCandlesOncePerBar(SPOT(), String(_resMin()), today, today, { lagMs: _historyLagMs() });
 }
 
 /**
