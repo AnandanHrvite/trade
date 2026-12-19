@@ -706,6 +706,52 @@ check("the merged quote call is named for the request counter, then the name is 
   assert.deepStrictEqual(tags, ["untagged+untagged:check", null]);
 });
 
+// ── Held option: stream first, Fyers only when the stream is quiet ─────────
+// 2026-12-18: HA_SCALP and RSI_PIVOT_ST priced their held option by quote call
+// alone — 3,337 of the day's 4,000 requests. Runs each route's real poll loop.
+for (const file of ["haScalpPaper", "rsiPivotStPaper", "prevOrbScalpPaper"]) {
+  check(`${file}: a held option is priced from the stream; a quote call only when the stream is quiet`, async () => {
+    const src = fs.readFileSync(path.join(SRC, "routes", `${file}.js`), "utf8");
+    const i = src.indexOf("function startPolling() {");
+    const j = src.indexOf("\n}\n", src.indexOf("function stopPolling() {", i));
+    assert.ok(i > 0 && j > i, "poll loop not found");
+    const SYM = "NSE:NIFTY26D2225500CE";
+    const run = async ({ home, streamed }) => {
+      const seen = { quotes: 0, tracked: 0, released: 0, recorded: 0, exits: 0 };
+      const state = { position: { symbol: SYM }, lastTickPrice: 25700 };
+      const at = Date.now() - 1000;
+      const env = {
+        state, OWNER: "t", OPTION_FEED_OWNER: "t", TAG: "[t]", console,
+        rt: { home, fillAtQuote: () => true },
+        optionFeed: { track: () => { seen.tracked++; }, getFresh: () => (streamed ? { ltp: 300, at } : null), release: () => { seen.released++; } },
+        optionChart: { pushLtp: () => ({}) },
+        tickRecorder: { recordOptionLtp: () => { seen.recorded++; } },
+        attributeQuotes: (r) => ({ optLtp: r.d[0].v.lp }),
+        _noteOptionQuote: (r, symbol, ltp) => { state.optionQuote = { symbol, ltp, at: Date.now() }; },
+        _quoteOf: (r, symbol, ltp) => ({ symbol, ltp, at: Date.now() }),
+        _checkExits: () => { seen.exits++; }, _maybeRefreshHistory: async () => {}, _retryPendingEntry: async () => {}, _pollMs: () => 10,
+        require: () => ({ getQuotes: async () => { seen.quotes++; return { s: "ok", d: [{ n: SYM, v: { lp: 310, bid: 309, ask: 311 } }] }; } }),
+      };
+      const api = new Function(...Object.keys(env), `let _pollTimer = null, _pollStopped = true;\n${src.slice(i, j + 2)}\nreturn { startPolling, stopPolling };`)(...Object.values(env));
+      api.startPolling();
+      await sleep(400);
+      api.stopPolling();
+      assert.ok(seen.exits > 2 && seen.tracked > 2, "the loop did not keep running / renewing");
+      assert.ok(seen.released >= 1, "the stream lease is not released on stop");
+      return { seen, state, at };
+    };
+    const s1 = await run({ home: true, streamed: true });
+    assert.strictEqual(s1.seen.quotes, 0, "asked Fyers although the stream was fresh");
+    assert.strictEqual(s1.seen.recorded, 0, "a streamed price was recorded twice");
+    assert.deepStrictEqual([s1.state.optionLtp, s1.state.optionLtpUpdatedAt], [300, s1.at], "price and its real arrival time");
+    const s2 = await run({ home: true, streamed: false });
+    assert.ok(s2.seen.quotes > 2 && s2.seen.recorded === s2.seen.quotes, "no fallback while the stream is quiet");
+    assert.strictEqual(s2.state.optionLtp, 310);
+    const s3 = await run({ home: false, streamed: true });
+    assert.strictEqual(s3.seen.quotes, 1, "another market needs one bid/ask per ~5 s, not one per poll");
+  });
+}
+
 check("Start All runs a bounded pool, not one start after another", () => {
   // The Start All button lives on the Dashboard page, rendered by routes/dashboard.js.
   const app = fs.readFileSync(path.join(SRC, "routes/dashboard.js"), "utf8");

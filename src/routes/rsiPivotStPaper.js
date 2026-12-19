@@ -66,6 +66,7 @@ const socketManager      = require("../utils/socketManager");
 const tradeGuards        = require("../utils/tradeGuards");
 const vixFilter          = require("../services/vixFilter");
 const tickRecorder       = require("../utils/tickRecorder");
+const optionFeed         = require("../utils/optionFeed");
 const { verifyFyersToken } = require("../services/marketData");
 const { buildSidebar, sidebarCSS, faviconLink, modalCSS, modalJS } = require("../utils/sharedNav");
 const { renderHistoryPage, dailyFilesPaginate } = require("../utils/paperHistoryUI");
@@ -100,6 +101,7 @@ const MODE        = rt.modeKey;      // "rsi_pivot_st" on NIFTY: tradeLogger / s
 const PREFIX      = rt.envPrefix;    // "RSI_PIVOT_ST" on NIFTY ("BN_PIVOT_RSI_ST" on BANKNIFTY)
 const ROUTE       = rt.paperPath;    // "/rsi-pivot-st-paper" on NIFTY
 const OWNER       = rt.ownerId;      // "rsi-pivot-st-paper" on NIFTY: recorder mode, session id
+const OPTION_FEED_OWNER = OWNER;
 const CALLBACK_ID = rt.home ? "rsiPivotStPaper" : OWNER;   // socketManager callback id
 const TAG         = `[${rt.tag}-PAPER]`;                    // "[RSI_PIVOT_ST-PAPER]" on NIFTY
 const NOTIFY_MODE = rt.notifyMode;   // "RSI_PIVOT_ST-PAPER" on NIFTY
@@ -392,22 +394,40 @@ function startPolling() {
       }
       const optSym = (state.position && !state.position.isFutures) ? state.position.symbol : null;
       if (optSym) {
-        const r = await require("../services/marketData").getQuotes([optSym]);
-        if (r && r.s === "ok" && Array.isArray(r.d) && r.d.length) {
-          const v = r.d[0].v || {};
-          const ltp = v.lp || v.ltp;
-          if (typeof ltp === "number" && Number.isFinite(ltp) && ltp > 0) {
-            state.optionLtp = ltp;
-            state.optionLtpUpdatedAt = Date.now();
-            try { tickRecorder.recordOptionLtp(optSym, ltp, OWNER); } catch (_) {}
-            // Premium bars for the option chart (display only — never read by the engine).
-            state.optionChart = optionChart.pushLtp(state.optionChart, optSym, ltp);
-            // Another market: the held contract's bid / ask, for its exit fill at the bid.
-            if (!rt.home) {
-              const _b = Number(v.bid || v.bid_price || 0), _a = Number(v.ask || v.ask_price || 0);
-              if (_b > 0 && _a > 0 && state.position && state.position.symbol === optSym) state.optionQuote = { symbol: optSym, bid: _b, ask: _a, ltp, at: Date.now() };
+        // Socket-first: the held contract streams on the shared websocket, and
+        // REST is asked only when that price is not fresh.
+        optionFeed.track(OPTION_FEED_OWNER, optSym, null);
+        const streamed = optionFeed.getFresh(optSym);
+        // Another market filling at the quote also needs a fresh bid/ask for its
+        // exit, which the stream does not carry: one REST quote at most ~5 s old.
+        const _q = state.optionQuote;
+        const _needQuote = !rt.home && rt.fillAtQuote() && !(_q && _q.symbol === optSym && Date.now() - _q.at <= 5000);
+        let ltp = streamed ? streamed.ltp : null;
+        let _fromRest = false;
+        if (!streamed || _needQuote) {
+          try {
+            const r = await require("../services/marketData").getQuotes([optSym]);
+            const v = (r && r.s === "ok" && Array.isArray(r.d) && r.d.length && r.d[0].v) || {};
+            const restLtp = v.lp || v.ltp;
+            if (typeof restLtp === "number" && Number.isFinite(restLtp) && restLtp > 0) {
+              ltp = restLtp;
+              _fromRest = true;
+              // Another market: the held contract's bid / ask, for its exit fill at the bid.
+              if (!rt.home) {
+                const _b = Number(v.bid || v.bid_price || 0), _a = Number(v.ask || v.ask_price || 0);
+                if (_b > 0 && _a > 0 && state.position && state.position.symbol === optSym) state.optionQuote = { symbol: optSym, bid: _b, ask: _a, ltp: restLtp, at: Date.now() };
+              }
             }
-          }
+          } catch (e) { if (!streamed) throw e; }
+        }
+        // The position may have closed while the quote was in flight.
+        if (ltp != null && state.position && state.position.symbol === optSym) {
+          state.optionLtp = ltp;
+          // Premium bars for the option chart (display only — never read by the engine).
+          state.optionChart = optionChart.pushLtp(state.optionChart, optSym, ltp);
+          state.optionLtpUpdatedAt = _fromRest ? Date.now() : streamed.at;
+          // A streamed price is already recorded by optionFeed.
+          if (_fromRest) { try { tickRecorder.recordOptionLtp(optSym, ltp, OWNER); } catch (_) {} }
         }
       }
     } catch (_) {}
@@ -428,6 +448,7 @@ function startPolling() {
 function stopPolling() {
   _pollStopped = true;
   if (_pollTimer) { clearTimeout(_pollTimer); _pollTimer = null; }
+  try { optionFeed.release(OPTION_FEED_OWNER); } catch (_) {}
 }
 
 // ── Spot history — the ONLY source of the closed bars decisions read ──────────

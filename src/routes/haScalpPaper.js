@@ -63,6 +63,7 @@ const instrumentConfig   = require("../config/instrument");
 const sharedSocketState  = require("../utils/sharedSocketState");
 const socketManager      = require("../utils/socketManager");
 const tickRecorder       = require("../utils/tickRecorder");
+const optionFeed         = require("../utils/optionFeed");
 const tradeGuards        = require("../utils/tradeGuards");
 const vixFilter          = require("../services/vixFilter");
 const { verifyFyersToken } = require("../services/marketData");
@@ -103,6 +104,7 @@ const MODE    = rt.modeKey;      // "ha_scalp" on NIFTY: tradeLogger / skipLogge
 const PREFIX      = rt.envPrefix;    // "HA_SCALP" on NIFTY
 const ROUTE       = rt.paperPath;    // "/ha-scalp-paper" on NIFTY
 const OWNER       = rt.ownerId;      // "ha-scalp-paper" on NIFTY: recorder tag, session id
+const OPTION_FEED_OWNER = OWNER;
 const CALLBACK_ID = rt.home ? "haScalpPaper" : OWNER;   // socketManager callback id
 const TAG         = rt.home ? "[HA-SCALP-PAPER]" : `[${rt.tag}-PAPER]`;
 const NOTIFY_MODE = rt.home ? "HA-SCALP-PAPER" : rt.notifyMode;
@@ -428,7 +430,7 @@ function startPolling() {
   _pollStopped = false;
   const poll = async () => {
     if (_pollStopped) return;
-    // The OPTION premium is the only thing polled. NIFTY spot — the instrument
+    // The OPTION premium is the only thing read here. NIFTY spot — the instrument
     // every level is measured on — arrives on the shared tick feed, so there is
     // nothing to fetch for it and no second symbol to confuse the attribution.
     try {
@@ -444,17 +446,37 @@ function startPolling() {
       }
       const optSym = (state.position && !state.position.isFutures) ? state.position.symbol : null;
       if (optSym) {
-        const symbols = [optSym];
-        const r = await require("../services/marketData").getQuotes(symbols);
-        const q = attributeQuotes(r, symbols, optSym);
-        // Another market sells at the BID of a fresh quote — keep the held
-        // contract's bid/ask from this same response. NIFTY reads only the LTP.
-        if (!rt.home && q.optLtp != null) _noteOptionQuote(r, optSym, q.optLtp);
-        if (q.optLtp != null) {
-          state.optionLtp = q.optLtp;
-          state.optionChart = optionChart.pushLtp(state.optionChart, optSym, q.optLtp);
-          state.optionLtpUpdatedAt = Date.now();
-          try { tickRecorder.recordOptionLtp(optSym, q.optLtp, OWNER); } catch (_) {}
+        // Socket-first: the held contract streams on the shared websocket, and
+        // REST is asked only when that price is not fresh.
+        optionFeed.track(OPTION_FEED_OWNER, optSym, null);
+        const streamed = optionFeed.getFresh(optSym);
+        // Another market filling at the quote also needs a fresh bid/ask for its
+        // exit, which the stream does not carry: one REST quote at most ~5 s old.
+        const _q = state.optionQuote;
+        const _needQuote = !rt.home && rt.fillAtQuote() && !(_q && _q.symbol === optSym && Date.now() - _q.at <= 5000);
+        let ltp = streamed ? streamed.ltp : null;
+        let _fromRest = false;
+        if (!streamed || _needQuote) {
+          const symbols = [optSym];
+          try {
+            const r = await require("../services/marketData").getQuotes(symbols);
+            const restLtp = attributeQuotes(r, symbols, optSym).optLtp;
+            if (restLtp != null) {
+              ltp = restLtp;
+              _fromRest = true;
+              // Another market sells at the BID of a fresh quote — keep the held
+              // contract's bid/ask from this same response. NIFTY reads only the LTP.
+              if (!rt.home && state.position && state.position.symbol === optSym) _noteOptionQuote(r, optSym, restLtp);
+            }
+          } catch (e) { if (!streamed) throw e; }
+        }
+        // The position may have closed while the quote was in flight.
+        if (ltp != null && state.position && state.position.symbol === optSym) {
+          state.optionLtp = ltp;
+          state.optionChart = optionChart.pushLtp(state.optionChart, optSym, ltp);
+          state.optionLtpUpdatedAt = _fromRest ? Date.now() : streamed.at;
+          // A streamed price is already recorded by optionFeed.
+          if (_fromRest) { try { tickRecorder.recordOptionLtp(optSym, ltp, OWNER); } catch (_) {} }
         }
       }
     } catch (_) {}
@@ -475,6 +497,7 @@ function startPolling() {
 function stopPolling() {
   _pollStopped = true;
   if (_pollTimer) { clearTimeout(_pollTimer); _pollTimer = null; }
+  try { optionFeed.release(OPTION_FEED_OWNER); } catch (_) {}
 }
 
 /** Display-only forming spot bar, built from the quote poll. */
