@@ -246,7 +246,8 @@ test("MCX: expiry + ATM option from the symbol master; mismatched override refus
   const dir = path.join(TMP_HOME, "trading-data", "cmx");
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "MCX_COM.csv"), lines.join("\n") + "\n");
-  assert.ok(mcx.peekSeries("CRUDEOIL"), "fixture master readable");
+  // As of a fixed day: read as of today, the fixture contracts are all expired after 2026-12-16.
+  assert.ok(mcx.peekSeries("CRUDEOIL", { nowMs: sec("2026-11-11") * 1000 }), "fixture master readable");
 
   const i = exp("CRUDE", "2026-11-11");
   assert.deepStrictEqual([i.date, i.source, i.future], ["2026-11-17", "master", "MCX:CRUDEOIL26NOVFUT"]);
