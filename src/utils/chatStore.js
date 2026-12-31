@@ -4,6 +4,7 @@
  *   ~/trading-data/chat/days/YYYY-MM-DD.jsonl   one message per line (IST day)
  *   ~/trading-data/chat/files/<hex>.<ext>       shared documents / audio
  *   ~/trading-data/chat/drive.json              what is already on Drive
+ *   ~/trading-data/chat/plays.json              who played which audio, and "play once" marks
  *   ~/trading-data/chat/deleted.json            shared files still to be deleted on Drive
  *
  * Drive copy: uses the account connected in Settings → Backup & Restore. Each
@@ -26,6 +27,7 @@ const DAYS_DIR  = path.join(DIR, "days");
 const FILES_DIR = path.join(DIR, "files");
 const STATE     = path.join(DIR, "drive.json");
 const DELETED   = path.join(DIR, "deleted.json");
+const PLAYS     = path.join(DIR, "plays.json");
 
 const FILE_MAX_BYTES  = 25 * 1024 * 1024;
 const TOTAL_MAX_BYTES = 1024 * 1024 * 1024;   // the box's small disk also holds the trade data
@@ -38,6 +40,7 @@ const INLINE = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
   mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav",
   ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", weba: "audio/webm",
+  flac: "audio/flac", m4b: "audio/mp4", aif: "audio/aiff", aiff: "audio/aiff", caf: "audio/x-caf", amr: "audio/amr", wma: "audio/x-ms-wma",
 };
 
 const FILE_RE = /^[0-9a-f]{32}(\.[a-z0-9]{1,8})?$/;
@@ -90,6 +93,8 @@ function remove(id, mayDelete) {
       writeJson(DELETED, [...readDeleted(), msg.file.id]);
       await fsp.rename(tmp, file);
       await fsp.unlink(path.join(FILES_DIR, msg.file.id)).catch(() => {});
+      const plays = readPlays();
+      if (plays[msg.file.id]) { delete plays[msg.file.id]; writeJson(PLAYS, plays); }
     } else await fsp.rename(tmp, file);
     scheduleSync(SYNC_DELAY_MS);
     return "ok";
@@ -194,6 +199,34 @@ function filePath(id) {
   if (!FILE_RE.test(String(id))) return null;
   const f = path.join(FILES_DIR, id);
   return fs.existsSync(f) ? f : null;
+}
+
+// ── Audio plays ─────────────────────────────────────────────────────────────
+// { fileId: { once?: true, by: { name: { at, pos, done } } } }
+// Every change is one synchronous read + write, so two players cannot lose each other's.
+function readPlays() {
+  try { return JSON.parse(fs.readFileSync(PLAYS, "utf8")) || {}; } catch (_) { return {}; }
+}
+function playsOf(fileId) {
+  const p = readPlays()[fileId] || {};
+  return { once: !!p.once, by: new Map(Object.entries(p.by || {})) };
+}
+function setPlayOnce(fileId) {
+  const all = readPlays();
+  all[fileId] = { once: true, by: {} };
+  writeJson(PLAYS, all);
+}
+/** Note a play. `pos` (seconds) only moves forward and `done` never goes back. True when something visible changed. */
+function markPlayed(fileId, name, { pos = 0, done = false } = {}) {
+  const all = readPlays();
+  const p   = all[fileId] || (all[fileId] = { by: {} });
+  const by  = new Map(Object.entries(p.by || {}));
+  const had = by.get(name);
+  const now = { at: had ? had.at : Date.now(), pos: Math.max(had ? had.pos : 0, pos), done: done || !!(had && had.done) };
+  if (had && had.pos === now.pos && had.done === now.done) return false;
+  p.by = Object.fromEntries(by.set(name, now));
+  writeJson(PLAYS, all);
+  return !had || had.done !== now.done;
 }
 
 // ── Google Drive copy ───────────────────────────────────────────────────────
@@ -305,5 +338,6 @@ function driveStatus() {
 
 module.exports = {
   append, remove, older, newer, saveUpload, filePath, inlineType,
+  playsOf, setPlayOnce, markPlayed, AUDIO_EXT: Object.keys(INLINE).filter(e => INLINE[e].startsWith("audio/")),
   scheduleSync, syncNow, driveStatus, FILE_MAX_BYTES, DIR,
 };

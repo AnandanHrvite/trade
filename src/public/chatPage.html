@@ -45,6 +45,10 @@ dialog form{text-align:right;border-top:1px solid var(--line)}
 .mine .txt a,.mine .file{color:inherit}
 .msg img{display:block;max-width:100%;max-height:300px;border-radius:9px;margin:3px 0}
 .msg audio{display:block;width:250px;max-width:100%;margin:4px 0}
+.plays{font-size:.76rem;opacity:.85;margin-top:2px}
+.once{display:flex;align-items:center;gap:8px;min-width:190px}
+.once .ib{background:var(--accent);color:#fff}
+.once span{font-variant-numeric:tabular-nums;font-size:.85rem}
 .file{display:inline-flex;align-items:center;min-height:44px}
 .empty{color:var(--muted);text-align:center;padding:40px 10px}
 #older{align-self:center;min-height:44px;padding:0 16px;background:none;border:1px solid var(--line);border-radius:22px;color:var(--link);font:inherit;font-size:.85rem;cursor:pointer}
@@ -83,6 +87,7 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
 </div>
 </footer>
 <dialog id="friends" aria-labelledby="frt"><h2 id="frt">Friends</h2><p id="frp"></p><div id="frl"></div><form method="dialog"><button>Close</button></form></dialog>
+<dialog id="ask" aria-labelledby="askt"><h2 id="askt">How can friends play this audio?</h2><p>Play once: it disappears for each friend after they hear it to the end.</p><form method="dialog"><button value="">Cancel</button><button value="any">Any time</button><button value="once">Play once</button></form></dialog>
 <script>window.__CHAT = __BOOT__;</script>
 <script>
 (function(){
@@ -148,7 +153,50 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
     }
     box.appendChild(document.createTextNode(s.slice(at)));
   }
+  // ── Audio ─────────────────────────────────────────────────────────────────
+  function clock(s){ s = Math.floor(s || 0); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
+  function played(id, body, again){
+    body.file = id;
+    fetch('/chat/played', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function(r){ if (r.status >= 500) throw new Error(); })
+      .catch(function(){ if (again) setTimeout(function(){ played(id, body, again); }, 5000); });
+  }
+  function whoPlayed(p, m, list){
+    var yes = [], no = [];
+    (list || []).forEach(function(x){
+      if (m.role === 'friend' && x.name === m.from) return;
+      if (!x.at) { no.push(x.name); return; }
+      var o = { timeZone: TZ, hour: '2-digit', minute: '2-digit' };
+      if (dayOf(x.at) !== dayOf(m.id)) { o.day = 'numeric'; o.month = 'short'; }
+      yes.push(x.name + ' (' + new Date(x.at).toLocaleString('en-IN', o) + (x.done ? '' : ', not finished') + ')');
+    });
+    p.textContent = '';
+    if (yes.length) p.appendChild(el('div', '', 'Played: ' + yes.join(', ')));
+    if (no.length) p.appendChild(el('div', '', 'Not played: ' + no.join(', ')));
+  }
+  // Play-once: no seek bar, and it carries on from where the friend stopped.
+  function oncePlayer(box, au, m){
+    var PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>', PAUSE = '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>';
+    var max = m.pos || 0, sent = max, row = el('div', 'once'), b = el('button', 'ib'), t = el('span', '', max ? 'Continue from ' + clock(max) : 'Plays only once');
+    function face(on){ b.innerHTML = on ? PAUSE : PLAY; b.setAttribute('aria-label', (on ? 'Pause ' : 'Play ') + m.file.name); }
+    function save(){ if (max - sent >= 1) { sent = max; played(m.file.id, { pos: max }); } }
+    b.type = 'button'; face(false);
+    b.onclick = function(){ if (au.paused) { var p = au.play(); if (p) p.catch(function(){}); } else au.pause(); };
+    au.onloadedmetadata = function(){ if (max) au.currentTime = max; };
+    au.onseeking = function(){ if (au.currentTime < max - 1) au.currentTime = max; };
+    au.ontimeupdate = function(){
+      if (au.currentTime > max) max = au.currentTime;
+      t.textContent = clock(au.currentTime) + (isFinite(au.duration) ? ' / ' + clock(au.duration) : '');
+      if (max - sent >= 10) save();
+    };
+    au.onplay = function(){ face(true); };
+    au.onpause = function(){ face(false); save(); };
+    window.addEventListener('pagehide', save);
+    row.appendChild(b); row.appendChild(t); row.appendChild(au); box.appendChild(row);
+  }
+
   function build(m){
+    if (m.type === 'heard') { var h = el('div'); h.hidden = true; return h; }
     if (m.type === 'system') return el('div', 'sys', m.text);
     var mine = isMine(m), box = el('div', 'msg' + (mine ? ' mine' : ''));
     if (!mine) box.appendChild(el('div', 'who', m.from));
@@ -160,10 +208,22 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
         img.onload = function(){ if (stick) bottom(); };
         link.appendChild(img); box.appendChild(link);
       } else if (f.kind === 'audio') {
-        var au = el('audio'); au.controls = true; au.preload = 'none'; au.src = url; box.appendChild(au);
+        var au = el('audio'); au.controls = true; au.preload = 'none'; au.src = url;
+        au.onerror = function(){ say('Could not play ' + f.name + '. This device may not support it.', true); };
+        if (!owner) {
+          au.setAttribute('controlslist', 'nodownload'); au.oncontextmenu = function(e){ e.preventDefault(); };
+          au.onended = function(){ played(f.id, { done: true }, true); if (f.once) drop([m.id]); };
+        }
+        if (f.once && !owner) { au.controls = false; oncePlayer(box, au, m); } else box.appendChild(au);
       }
-      var a = el('a', 'file', f.name + ' (' + size(f.size) + ')'); a.href = dl; a.setAttribute('download', f.name);
-      box.appendChild(a);
+      var label = f.name + ' (' + size(f.size) + ')';
+      if (f.kind === 'audio' && !owner) box.appendChild(el('div', 'at', label));   // play only; the server refuses a download too
+      else { var a = el('a', 'file', label); a.href = dl; a.setAttribute('download', f.name); box.appendChild(a); }
+      if (f.kind === 'audio' && owner) {
+        if (f.once) box.appendChild(el('div', 'plays', 'Friends can play this once'));
+        var pl = el('div', 'plays'); whoPlayed(pl, m, m.plays); box.appendChild(pl);
+        box.setPlays = function(l){ whoPlayed(pl, m, l); };
+      }
     } else { var t = el('div', 'txt'); linkify(t, m.text || ''); box.appendChild(t); }
     var foot = el('div', 'foot');
     foot.appendChild(el('span', 'at', new Date(m.id).toLocaleTimeString('en-IN', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })));
@@ -182,7 +242,16 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
   function bottom(){ list.scrollTop = list.scrollHeight; }
   list.addEventListener('scroll', function(){ stick = list.scrollHeight - list.scrollTop - list.clientHeight < 60; });
 
+  function setPlays(fileId, l){
+    rows.forEach(function(r){ if (r.el.setPlays && r.m.file.id === fileId) r.el.setPlays(l); });
+  }
   function add(msgs){
+    msgs.forEach(function(m){
+      if (!seen[m.id] || gone[m.id]) return;
+      if (m.plays) setPlays(m.file.id, m.plays);
+      // Heard to the end on this friend's other screen.
+      if (m.type === 'heard' && rows.some(function(r){ return r.m.id === m.id && r.m.type !== 'heard'; })) drop([m.id]);
+    });
     var fresh = msgs.filter(function(m){ if (seen[m.id] || gone[m.id]) return false; seen[m.id] = 1; return true; });
     fresh.forEach(function(m){
       var i = rows.length;
@@ -213,7 +282,7 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
   function days(){
     col.querySelectorAll('.day').forEach(function(x){ x.remove(); });
     var last = '';
-    rows.forEach(function(r){ var k = dayOf(r.m.id); if (k !== last) { col.insertBefore(el('div', 'day', k), r.el); last = k; } });
+    rows.forEach(function(r){ if (r.m.type === 'heard') return; var k = dayOf(r.m.id); if (k !== last) { col.insertBefore(el('div', 'day', k), r.el); last = k; } });
   }
 
   // ── Loading ───────────────────────────────────────────────────────────────
@@ -264,6 +333,7 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
     es.onmessage = function(ev){
       var m = JSON.parse(ev.data);
       if (m.type === 'deleted') { drop([m.id]); return; }
+      if (m.type === 'plays') { setPlays(m.file, m.plays); return; }
       var was = stick; add([m]); if (was) bottom();
     };
     es.onerror = function(){
@@ -306,10 +376,19 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
 
   // ── Files (one at a time) ─────────────────────────────────────────────────
   var queue = [], busy = false, failed = '';
-  function upload(file, name){
+  function isAudio(name){ var x = /\.([a-z0-9]{1,8})$/i.exec(name); return !!x && B.audioExt.indexOf(x[1].toLowerCase()) >= 0; }
+  // items: [{ file, name }]. The owner chooses how friends may play any audio in them.
+  function share(items){
+    var go = function(once){ items.forEach(function(i){ upload(i.file, i.name, once && isAudio(i.name)); }); };
+    if (!owner || !items.some(function(i){ return isAudio(i.name); })) return go(false);
+    var ask = $('ask'); ask.returnValue = '';
+    ask.onclose = function(){ if (ask.returnValue) go(ask.returnValue === 'once'); };
+    ask.showModal();
+  }
+  function upload(file, name, once){
     if (file.size > B.maxBytes) { failed = name + ' is too big (' + size(B.maxBytes) + ' is the limit).'; if (!busy) say(failed, true); return; }
     if (!file.size) { failed = name + ' is empty.'; if (!busy) say(failed, true); return; }
-    queue.push({ file: file, name: name }); pump();
+    queue.push({ file: file, name: name, once: once }); pump();
   }
   function pump(){
     if (busy) return;
@@ -320,6 +399,7 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
     x.open('POST', '/chat/upload');
     x.setRequestHeader('Content-Type', 'application/octet-stream');
     x.setRequestHeader('X-File-Name', encodeURIComponent(q.name));
+    if (q.once) x.setRequestHeader('X-Play-Once', '1');
     x.upload.onprogress = function(e){ if (e.lengthComputable) say('Sending ' + q.name + '… ' + Math.round(e.loaded / e.total * 100) + '%'); };
     x.onloadend = function(){
       var d = null; try { d = JSON.parse(x.responseText); } catch (e) {}
@@ -331,7 +411,7 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
   }
   $('attach').addEventListener('click', function(){ $('pick').click(); });
   $('pick').addEventListener('change', function(){
-    [].slice.call(this.files).forEach(function(f){ upload(f, f.name); });
+    share([].slice.call(this.files).map(function(f){ return { file: f, name: f.name }; }));
     this.value = '';
   });
 
@@ -354,7 +434,7 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
           if (!keep) return;
           var type = rec.mimeType || (parts[0] && parts[0].type) || '';
           var ext = /mp4|aac/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : 'weba';
-          upload(new Blob(parts), 'voice-message.' + ext);
+          share([{ file: new Blob(parts), name: 'voice-message.' + ext }]);
         };
         $('rect').textContent = '0:00'; panel(true);
         tick = setInterval(function(){

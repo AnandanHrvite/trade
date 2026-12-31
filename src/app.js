@@ -1177,7 +1177,7 @@ const OPEN_PATHS = [
   "/deploy/webhook",      // GitHub Actions webhook — must be open for GitHub to reach it
   "/deploy/status",       // deploy status poll — read-only
   // Friends chat — a friend has no API_SECRET; the login gate is its boundary.
-  "/chat", "/chat/messages", "/chat/stream", "/chat/join", "/chat/send", "/chat/upload", "/chat/delete", "/chat/friends", "/chat/friends/remove",
+  "/chat", "/chat/messages", "/chat/stream", "/chat/join", "/chat/send", "/chat/upload", "/chat/delete", "/chat/played", "/chat/friends", "/chat/friends/remove",
   // NOTE: /settings/save requires API_SECRET (write operation)
   // NOTE: paper /reset and /exit require secret; paper /start and /stop are opened by OPEN_PAPER_CTRL_RE below
   // NOTE: /api/holidays/refresh requires API_SECRET (write operation)

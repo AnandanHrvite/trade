@@ -227,6 +227,66 @@ https.request = (url, opts, cb) => {
     assert.strictEqual(r.status, 206); assert.strictEqual(String(r.raw), "234");
     assert.strictEqual(r.headers["content-type"], "audio/mp4");
   });
+  await check("friends can play audio but not save it; the owner can save and delete it", async () => {
+    for (const n of ["song.MP3", "song.flac"]) {
+      const m = (await call("POST", "/chat/upload", { body: Buffer.from("0123456789"), headers: { "Content-Type": "application/octet-stream", "X-File-Name": n } })).json.message;
+      const url = `/chat/file/${m.file.id}`, dest = (d) => ({ as: mani, headers: { "Sec-Fetch-Dest": d } });
+      assert.strictEqual(m.file.kind, "audio", n);
+      assert.strictEqual((await call("GET", url, dest("audio"))).status, 200);
+      assert.strictEqual((await call("GET", url, { as: mani })).status, 200, "a browser without the header cannot play");
+      for (const d of ["document", "iframe", "empty"]) assert.strictEqual((await call("GET", url, dest(d))).status, 403, d);
+      assert.strictEqual((await call("GET", `${url}?dl=1`, { as: mani })).status, 403);
+      assert.ok(/^attachment/.test((await call("GET", `${url}?dl=1`)).headers["content-disposition"]));
+      assert.strictEqual((await call("POST", "/chat/delete", { as: mani, body: { id: m.id } })).status, 403);
+      assert.strictEqual((await call("POST", "/chat/delete", { body: { id: m.id } })).status, 200);
+      assert.strictEqual((await call("GET", url, dest("audio"))).status, 404);
+    }
+    const f = (await upload(ravi, "notes.pdf", "x")).json.message.file;
+    assert.strictEqual((await call("GET", `/chat/file/${f.id}?dl=1`, { as: mani })).status, 200, "documents still download");
+  });
+  await check("the owner sees who played an audio; friends do not", async () => {
+    const m = (await call("POST", "/chat/upload", { body: Buffer.from("abc"), headers: { "Content-Type": "application/octet-stream", "X-File-Name": "talk.mp3" } })).json.message;
+    const of = async (as) => (await call("GET", "/chat/messages", { as })).json.messages.find(x => x.id === m.id);
+    const row = async (n) => (await of()).plays.find(p => p.name === n);
+    assert.strictEqual((await row("Mani")).at, null);
+    const live = await new Promise((resolve) => {
+      const r = http.get({ port, path: "/chat/stream", agent: false }, async (res) => {
+        let buf = ""; res.on("error", () => {});
+        res.on("data", c => { buf += c; const x = /data: (.*)\n\n/.exec(buf); if (x) { r.destroy(); resolve(JSON.parse(x[1])); } });
+        await call("GET", `/chat/file/${m.file.id}`, { as: mani });
+      });
+      r.on("error", () => {});
+    });
+    assert.strictEqual(live.type, "plays"); assert.ok(live.plays.find(p => p.name === "Mani").at);
+    assert.strictEqual((await row("Mani")).done, false);
+    await call("POST", "/chat/played", { as: mani, body: { file: m.file.id, done: true } });
+    assert.strictEqual((await row("Mani")).done, true);
+    assert.strictEqual((await row("Ravi")).at, null);
+    assert.ok(!("plays" in (await of(ravi))));
+    assert.strictEqual((await call("GET", `/chat/file/${m.file.id}`, { as: mani })).status, 200, "not play-once: can be heard again");
+    assert.strictEqual((await call("POST", "/chat/played", { as: mani, body: { file: "../x", done: true } })).status, 404);
+    assert.ok(access.allows("POST", "/chat/played") && appSrc.includes('"/chat/played"'));
+  });
+  await check("play-once audio goes away for a friend who finished it, and only for them", async () => {
+    const send = (as) => call("POST", "/chat/upload", { as, body: Buffer.from("abc"), headers: { "Content-Type": "application/octet-stream", "X-File-Name": "once.mp3", "X-Play-Once": "1" } });
+    const m = (await send()).json.message, url = `/chat/file/${m.file.id}`;
+    const of = async (as) => (await call("GET", "/chat/messages", { as })).json.messages.find(x => x.id === m.id);
+    assert.ok(m.file.once);
+    assert.ok(!(await send(ravi)).json.message.file.once, "only the owner can choose play-once");
+    assert.strictEqual((await call("GET", url, { as: mani })).status, 200);
+    await call("POST", "/chat/played", { as: mani, body: { file: m.file.id, pos: 42.7 } });
+    await call("POST", "/chat/played", { as: mani, body: { file: m.file.id, pos: 5 } });
+    assert.strictEqual((await of(mani)).pos, 42, "stopping halfway must resume, not restart");
+    assert.strictEqual((await call("GET", url, { as: mani })).status, 200);
+    await call("POST", "/chat/played", { as: mani, body: { file: m.file.id, done: true } });
+    assert.deepStrictEqual(await of(mani), { id: m.id, type: "heard" });
+    assert.strictEqual((await call("GET", url, { as: mani })).status, 403);
+    assert.strictEqual((await of(ravi)).file.name, "once.mp3");
+    assert.strictEqual((await call("GET", url, { as: ravi })).status, 200);
+    assert.strictEqual((await call("GET", url)).status, 200);
+    await call("POST", "/chat/delete", { body: { id: m.id } });
+    assert.ok(!fs.readFileSync(path.join(store.DIR, "plays.json"), "utf8").includes(m.file.id));
+  });
   await check("html / svg uploads can only be downloaded, never opened as a page", async () => {
     for (const n of ["evil.html", "evil.svg", "பில்.pdf", "noext", "a.js"]) {
       const f = (await upload(ravi, n, "<script>1</script>")).json.message.file;

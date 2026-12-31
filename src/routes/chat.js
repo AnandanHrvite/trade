@@ -6,8 +6,10 @@
  * GET  /chat/stream        → SSE, one event per new message
  * POST /chat/send          → { text }
  * POST /chat/upload        → raw file bytes, name in X-File-Name (URI-encoded)
+ *                        X-Play-Once: 1 (owner, audio) → each friend can hear it once
+ * POST /chat/played        → { file, pos, done }: a friend's player reports back
  * POST /chat/delete        → { id }: the owner any message, a friend their own
- * GET  /chat/file/:id      → a shared file
+ * GET  /chat/file/:id      → a shared file (audio is play-only for friends)
  * GET  /chat/friends       → owner only: names in use
  * POST /chat/friends/remove → owner only: { name } frees the name, signs it out
  * POST /chat/join          → lives in app.js: it re-issues the login cookie
@@ -35,6 +37,25 @@ const me = (req) => (req.chatFriend
   ? { name: req.chatFriend.name, role: "friend" }
   : { name: access.ownerName(), role: "owner" });
 
+const isAudio = (fileId) => /^audio\//.test(store.inlineType(fileId) || "");
+
+/** Who played an audio file: every friend, with at = null for "not yet". Owner's eyes only. */
+function playList(fileId) {
+  const { by } = store.playsOf(fileId);
+  const names = new Set([...access.friends().map(f => f.name), ...by.keys()]);
+  return [...names].map(name => { const p = by.get(name); return { name, at: p ? p.at : null, done: !!(p && p.done) }; });
+}
+
+/** A message as this reader may see it. */
+function viewFor(req, m) {
+  if (m.type !== "file" || !m.file || !isAudio(m.file.id)) return m;
+  if (!req.chatFriend) return { ...m, plays: playList(m.file.id) };
+  if (!m.file.once) return m;
+  const p = store.playsOf(m.file.id).by.get(req.chatFriend.name);
+  // The id stays, so paging still works; nothing else about it does.
+  return p && p.done ? { id: m.id, type: "heard" } : { ...m, pos: p ? p.pos : 0 };
+}
+
 const themed = (html) => html.replace("__THEME__", resolveTheme());
 
 function namePage(error = "") {
@@ -60,7 +81,7 @@ router.use((req, res, next) => {
 });
 
 router.get("/", (req, res) => {
-  const boot = { me: me(req), maxBytes: store.FILE_MAX_BYTES, textMax: TEXT_MAX };
+  const boot = { me: me(req), maxBytes: store.FILE_MAX_BYTES, textMax: TEXT_MAX, audioExt: store.AUDIO_EXT };
   if (boot.me.role === "owner") {
     boot.drive = store.driveStatus();
     store.scheduleSync(5000);   // picks up a Drive account connected since the last message
@@ -71,13 +92,14 @@ router.get("/", (req, res) => {
 
 router.get("/messages", async (req, res, next) => {
   try {
+    const reply = ({ messages, more }) => res.json({ success: true, messages: messages.map(m => viewFor(req, m)), more });
     const after = Number(req.query.after);
     if (req.query.after !== undefined && Number.isSafeInteger(after) && after >= 0) {
-      return res.json({ success: true, ...(await store.newer(after, 200)) });
+      return reply(await store.newer(after, 200));
     }
     const before = Number(req.query.before);
     const ok = req.query.before !== undefined && Number.isSafeInteger(before) && before > 0;
-    res.json({ success: true, ...(await store.older(ok ? before : Infinity, PAGE_SIZE)) });
+    reply(await store.older(ok ? before : Infinity, PAGE_SIZE));
   } catch (e) { next(e); }
 });
 
@@ -92,15 +114,27 @@ function stillAllowed(s) {
   return !s.req.chatFriend || !!(access.verify(s.req.chatFriend.token) || {}).name;
 }
 
+/** `chunk` is text, or a function giving each reader their own text ("" = nothing). */
 function writeAll(chunk) {
   for (const s of [..._streams]) {
     // A stalled phone must not buffer without end; it reconnects and fills the gap.
     if (!stillAllowed(s) || s.res.writableLength > 256 * 1024) drop(s);
-    else s.res.write(chunk);
+    else {
+      const out = typeof chunk === "function" ? chunk(s.req) : chunk;
+      if (out) s.res.write(out);
+    }
   }
 }
 
-function broadcast(msg) { writeAll(`data: ${JSON.stringify(msg)}\n\n`); }
+const event = (msg) => `data: ${JSON.stringify(msg)}\n\n`;
+function broadcast(msg) { writeAll((req) => event(viewFor(req, msg))); }
+
+/** Save a friend's play and show it on the owner's open screens. */
+function notePlay(fileId, name, what) {
+  if (!store.markPlayed(fileId, name, what)) return;
+  const e = event({ type: "plays", file: fileId, plays: playList(fileId) });
+  writeAll((req) => (req.chatFriend ? "" : e));
+}
 
 setInterval(() => writeAll(": ping\n\n"), 25_000).unref();
 
@@ -148,8 +182,22 @@ router.post("/upload", async (req, res, next) => {
       res.setHeader("Connection", "close");   // the rest of the body is not going to be read
       return res.status(up.status).json({ success: false, error: up.error });
     }
-    res.json({ success: true, message: await post({ from: who.name, role: who.role, type: "file", file: up.file }) });
+    if (who.role === "owner" && up.file.kind === "audio" && req.headers["x-play-once"] === "1") {
+      store.setPlayOnce(up.file.id);
+      up.file.once = true;
+    }
+    const row = await post({ from: who.name, role: who.role, type: "file", file: up.file });
+    res.json({ success: true, message: viewFor(req, row) });
   } catch (e) { next(e); }
+});
+
+router.post("/played", (req, res) => {
+  const { file, pos, done } = req.body || {};
+  const id = String(file || "");
+  if (!store.filePath(id) || !isAudio(id)) return res.status(404).json({ success: false, error: "File not found." });
+  const at = Number(pos);
+  if (req.chatFriend) notePlay(id, req.chatFriend.name, { pos: at > 0 && at < 86400 ? Math.floor(at) : 0, done: done === true });
+  res.json({ success: true });
 });
 
 router.post("/delete", async (req, res, next) => {
@@ -166,10 +214,23 @@ router.post("/delete", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// Friends may play audio, not save it. A player asks as "audio"/"video"; these are
+// a tab, a frame, or a save / script. Browsers that send no header are let through,
+// so this stops ordinary saving, not someone recording or imitating the player.
+const NOT_A_PLAYER = new Set(["document", "iframe", "frame", "embed", "object", "empty"]);
+
 router.get("/file/:id", (req, res) => {
   const file = store.filePath(req.params.id);
   if (!file) return res.status(404).json({ success: false, error: "File not found." });
   const inline = store.inlineType(req.params.id);
+  if (req.chatFriend && isAudio(req.params.id)) {
+    if (req.query.dl || NOT_A_PLAYER.has(req.headers["sec-fetch-dest"])) {
+      return res.status(403).json({ success: false, error: "This audio can only be played in the chat." });
+    }
+    const p = store.playsOf(req.params.id), mine = p.by.get(req.chatFriend.name);
+    if (p.once && mine && mine.done) return res.status(403).json({ success: false, error: "You have already played this." });
+    if (!mine && req.method === "GET") notePlay(req.params.id, req.chatFriend.name);   // the page loads audio only on Play
+  }
   if (!inline || req.query.dl) res.attachment(String(req.query.name || req.params.id).slice(0, 200));
   // Set last — attachment() guesses a type from the name, and a friend's file
   // must never be served as a page or script of this app.
