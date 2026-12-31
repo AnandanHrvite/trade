@@ -4,6 +4,7 @@
  *   ~/trading-data/chat/days/YYYY-MM-DD.jsonl   one message per line (IST day)
  *   ~/trading-data/chat/files/<hex>.<ext>       shared documents / audio
  *   ~/trading-data/chat/drive.json              what is already on Drive
+ *   ~/trading-data/chat/deleted.json            shared files still to be deleted on Drive
  *
  * Drive copy: uses the account connected in Settings → Backup & Restore. Each
  * day becomes a readable "chat-YYYY-MM-DD.txt" and every shared file is uploaded
@@ -24,6 +25,7 @@ const DIR       = path.join(os.homedir(), "trading-data", "chat");
 const DAYS_DIR  = path.join(DIR, "days");
 const FILES_DIR = path.join(DIR, "files");
 const STATE     = path.join(DIR, "drive.json");
+const DELETED   = path.join(DIR, "deleted.json");
 
 const FILE_MAX_BYTES  = 25 * 1024 * 1024;
 const TOTAL_MAX_BYTES = 1024 * 1024 * 1024;   // the box's small disk also holds the trade data
@@ -65,6 +67,32 @@ function append(msg) {
     _lastId = id;
     scheduleSync(SYNC_DELAY_MS);
     return row;
+  });
+  _tail = run.catch(() => {});
+  return run;
+}
+
+/**
+ * Delete one message, and its shared file, here and (on the next sync) on Drive.
+ * `mayDelete(msg)` decides. Resolves "ok" | "missing" | "refused".
+ */
+function remove(id, mayDelete) {
+  const run = _tail.then(async () => {   // same queue as append: the day file is rewritten
+    const file = path.join(DAYS_DIR, `${istDay(id)}.jsonl`);
+    const day  = await readDay(istDay(id));
+    const msg  = day.find(m => m.id === id);
+    if (!msg) return "missing";
+    if (!mayDelete(msg)) return "refused";
+    const tmp = `${file}.tmp`;
+    await fsp.writeFile(tmp, day.filter(m => m !== msg).map(m => JSON.stringify(m) + "\n").join(""), { mode: 0o600 });
+    if (msg.type === "file" && msg.file && FILE_RE.test(msg.file.id)) {
+      // Noted before anything is removed, so a restart cannot lose the Drive half.
+      writeJson(DELETED, [...readDeleted(), msg.file.id]);
+      await fsp.rename(tmp, file);
+      await fsp.unlink(path.join(FILES_DIR, msg.file.id)).catch(() => {});
+    } else await fsp.rename(tmp, file);
+    scheduleSync(SYNC_DELAY_MS);
+    return "ok";
   });
   _tail = run.catch(() => {});
   return run;
@@ -185,10 +213,16 @@ function scheduleSync(ms) {
 function readState() {
   try { return JSON.parse(fs.readFileSync(STATE, "utf8")) || {}; } catch (_) { return {}; }
 }
-function writeState(s) {
-  const tmp = `${STATE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 });
-  fs.renameSync(tmp, STATE);
+function writeJson(file, value) {
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+const writeState = (s) => writeJson(STATE, s);
+// An explicit list. "No longer on this disk" must never mean "delete on Drive":
+// a restored backup has no shared files, and Drive is then the only copy.
+function readDeleted() {
+  try { const l = JSON.parse(fs.readFileSync(DELETED, "utf8")); return Array.isArray(l) ? l : []; } catch (_) { return []; }
 }
 
 /** One day as plain text a person can read in Drive. */
@@ -223,9 +257,11 @@ async function syncNow() {
     st.days = st.days || {}; st.files = st.files || {};
 
     for (const day of days) {
-      const bytes = (await fsp.stat(path.join(DAYS_DIR, `${day}.jsonl`))).size;
+      // Size alone would miss a delete followed by a message of the same length.
+      const stat = await fsp.stat(path.join(DAYS_DIR, `${day}.jsonl`));
+      const stamp = `${stat.size}:${stat.mtimeMs}`;
       const had = st.days[day];
-      if (had && had.bytes === bytes) continue;
+      if (had && had.stamp === stamp) continue;
       const rows = await readDay(day);
       for (const m of rows) {
         if (m.type !== "file" || !m.file || st.files[m.file.id]) continue;
@@ -238,8 +274,17 @@ async function syncNow() {
       }
       await fsp.writeFile(tmp, dayText(day, rows), { mode: 0o600 });
       const id = await gdrive.putChatFile({ folderId, filePath: tmp, name: `chat-${day}.txt`, mime: "text/plain", fileId: had && had.id });
-      st.days[day] = { id, bytes };
+      st.days[day] = { id, stamp };
       writeState(st);
+    }
+    // Last, so a file deleted while this run was uploading it is caught too.
+    for (const fid of readDeleted()) {
+      if (st.files[fid]) {
+        await gdrive.deleteChatFile(st.files[fid]);
+        delete st.files[fid];
+        writeState(st);
+      }
+      writeJson(DELETED, readDeleted().filter(x => x !== fid));
     }
     _status.lastOkAt = Date.now();
     _status.error = null;
@@ -259,6 +304,6 @@ function driveStatus() {
 }
 
 module.exports = {
-  append, older, newer, saveUpload, filePath, inlineType,
+  append, remove, older, newer, saveUpload, filePath, inlineType,
   scheduleSync, syncNow, driveStatus, FILE_MAX_BYTES, DIR,
 };

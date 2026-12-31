@@ -566,6 +566,15 @@ async function putChatFile({ folderId, filePath, name, mime, fileId = null }) {
   return file.id || fileId;
 }
 
+/** Delete one chat file from Drive. Already gone counts as done. Throws on failure. */
+async function deleteChatFile(fileId) {
+  const token = await getAccessToken();
+  const res = await driveJson(`${FILES_URL}/${encodeURIComponent(fileId)}`, { method: "DELETE", token });
+  if (![200, 204, 404].includes(res.status)) {
+    throw new Error(`Drive refused the delete: ${googleError(res, `HTTP ${res.status}`)}`);
+  }
+}
+
 // ── Status (Settings UI) ─────────────────────────────────────────────────────
 function status() {
   const s = readStore();
@@ -595,5 +604,6 @@ module.exports = {
   uploadFile,
   chatFolder,
   putChatFile,
+  deleteChatFile,
   status,
 };

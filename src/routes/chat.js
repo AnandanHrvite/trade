@@ -6,6 +6,7 @@
  * GET  /chat/stream        → SSE, one event per new message
  * POST /chat/send          → { text }
  * POST /chat/upload        → raw file bytes, name in X-File-Name (URI-encoded)
+ * POST /chat/delete        → { id }: the owner any message, a friend their own
  * GET  /chat/file/:id      → a shared file
  * POST /chat/join          → lives in app.js: it re-issues the login cookie
  *
@@ -149,6 +150,20 @@ router.post("/upload", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+router.post("/delete", async (req, res, next) => {
+  try {
+    const id = Number(req.body && req.body.id);
+    if (!Number.isSafeInteger(id) || id <= 0 || id > 8e15) return res.status(400).json({ success: false, error: "Message not found." });
+    const who = me(req);
+    const result = await store.remove(id, (m) => m.type !== "system" && (who.role === "owner"
+      || (m.role === "friend" && String(m.from).toLowerCase() === who.name.toLowerCase())));
+    if (result === "refused") return res.status(403).json({ success: false, error: "You can delete only your own messages." });
+    // "missing" = someone deleted it first; the screen should drop it all the same.
+    if (result === "ok") broadcast({ type: "deleted", id });
+    res.json({ success: true });
+  } catch (e) { next(e); }
+});
+
 router.get("/file/:id", (req, res) => {
   const file = store.filePath(req.params.id);
   if (!file) return res.status(404).json({ success: false, error: "File not found." });
@@ -159,7 +174,7 @@ router.get("/file/:id", (req, res) => {
   res.setHeader("Content-Type", inline || "application/octet-stream");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
-  res.sendFile(path.basename(file), { root: path.dirname(file), cacheControl: false, headers: { "Cache-Control": "private, max-age=86400" } }, (err) => {
+  res.sendFile(path.basename(file), { root: path.dirname(file), cacheControl: false, headers: { "Cache-Control": "private, no-cache" } }, (err) => {
     if (err && !res.headersSent) res.status(404).json({ success: false, error: "File not found." });
   });
 });

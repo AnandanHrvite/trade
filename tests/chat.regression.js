@@ -99,6 +99,7 @@ https.request = (url, opts, cb) => {
       return reply(200, { id: u.pathname.slice(9) });
     }
     if (id && !drive.files[id]) return reply(404, { error: "gone" });
+    if (opts.method === "DELETE") { delete drive.files[id]; return reply(204, {}); }
     if (opts.method === "GET") return reply(200, { id, trashed: false });
     const meta = JSON.parse(body), key = id || `f${++drive.n}`;
     drive.files[key] = { ...drive.files[key], ...meta };
@@ -282,6 +283,44 @@ https.request = (url, opts, cb) => {
     assert.strictEqual(store.driveStatus().error, null);
     assert.ok(list().some(f => /during outage/.test(f.body || "")));
     assert.strictEqual(JSON.parse(fs.readFileSync(path.join(HOME, "trading-data", ".google_drive.json"))).chatFolderId, folder);
+  });
+  await check("a deleted message and file go from the server, every screen and Drive", async () => {
+    const m = (await upload(ravi, "photo.png", "PNGDATA")).json.message;
+    const t = (await call("POST", "/chat/send", { as: ravi, body: { text: "secret-1" } })).json.message;
+    await store.syncNow();
+    assert.ok(list().some(f => /photo\.png$/.test(f.name)) && list().some(f => /secret-1/.test(f.body || "")));
+    const del = (as, id) => call("POST", "/chat/delete", { as, body: { id } });
+    assert.strictEqual((await del(mani, m.id)).status, 403, "a friend deleted someone else's file");
+    assert.ok(store.filePath(m.file.id));
+    const live = await new Promise((resolve) => {
+      const r = http.get({ port, path: "/chat/stream", headers: { Cookie: `__trade_login=${mani}` }, agent: false }, async (res) => {
+        let buf = ""; res.on("error", () => {});
+        res.on("data", c => { buf += c; const x = /data: (.*)\n\n/.exec(buf); if (x) { r.destroy(); resolve(JSON.parse(x[1])); } });
+        assert.strictEqual((await del(ravi, m.id)).status, 200);
+      });
+      r.on("error", () => {});
+    });
+    assert.deepStrictEqual(live, { type: "deleted", id: m.id });
+    assert.strictEqual((await del(null, t.id)).status, 200, "the owner can delete any message");
+    assert.strictEqual((await del(ravi, t.id)).status, 200, "already deleted is not an error");
+    for (const bad of [0, -1, "x", 9e15]) assert.strictEqual((await del(null, bad)).status, 400);
+    assert.strictEqual((await call("GET", `/chat/file/${m.file.id}`)).status, 404);
+    // Same length as the deleted one: a size check alone would leave Drive stale.
+    await call("POST", "/chat/send", { as: ravi, body: { text: "secret-2" } });
+    drive.down = true; await store.syncNow(); drive.down = false;   // an outage must not lose the delete
+    await store.syncNow();
+    assert.strictEqual(store.driveStatus().error, null);
+    assert.ok(!list().some(f => /photo\.png$/.test(f.name)), "the file is still on Drive");
+    assert.ok(!list().some(f => /secret-1|photo\.png/.test(f.body || "")), "the text is still on Drive");
+    assert.ok(list().some(f => /secret-2/.test(f.body || "")));
+  });
+  await check("files missing from this disk are never deleted from Drive", async () => {
+    const m = (await upload(ravi, "keep.pdf", "KEEP")).json.message;
+    await store.syncNow();
+    fs.unlinkSync(store.filePath(m.file.id));   // as after restoring a backup
+    await store.append({ from: "Ravi", role: "friend", type: "text", text: "after restore" });
+    await store.syncNow();
+    assert.ok(list().some(f => /keep\.pdf$/.test(f.name)));
   });
   await check("a deleted Drive folder is rebuilt in full", async () => {
     drive.files = {};

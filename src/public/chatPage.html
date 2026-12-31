@@ -24,7 +24,13 @@ header a{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;co
 .who{font-size:.78rem;font-weight:600;color:var(--link)}
 .txt{white-space:pre-wrap}
 .txt a,.file{color:var(--link)}
-.at{display:block;text-align:right;font-size:.7rem;color:var(--muted)}
+.foot{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.del{position:relative;width:24px;height:24px;border:0;background:none;color:var(--muted);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.del::after{content:"";position:absolute;inset:-10px}
+.del svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.del:disabled{opacity:.4}
+.mine .del{color:inherit;opacity:.75}
+.at{font-size:.7rem;color:var(--muted)}
 .mine .at{color:inherit;opacity:.75}
 .mine .txt a,.mine .file{color:inherit}
 .msg img{display:block;max-width:100%;max-height:300px;border-radius:9px;margin:3px 0}
@@ -72,7 +78,7 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
   var $ = function(id){ return document.getElementById(id); };
   var list = $('list'), col = $('col'), older = $('older'), text = $('text'), note = $('note'), sub = $('sub');
   var rows = [];            // [{ m, el }] sorted by id
-  var seen = {}, more = false;
+  var seen = {}, gone = {}, more = false;
   var TZ = 'Asia/Kolkata';
 
   function el(tag, cls, txt){ var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
@@ -120,7 +126,16 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
       var a = el('a', 'file', f.name + ' (' + size(f.size) + ')'); a.href = dl; a.setAttribute('download', f.name);
       box.appendChild(a);
     } else { var t = el('div', 'txt'); linkify(t, m.text || ''); box.appendChild(t); }
-    box.appendChild(el('span', 'at', new Date(m.id).toLocaleTimeString('en-IN', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })));
+    var foot = el('div', 'foot');
+    foot.appendChild(el('span', 'at', new Date(m.id).toLocaleTimeString('en-IN', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })));
+    if (owner || mine) {
+      var b = el('button', 'del'); b.type = 'button';
+      b.setAttribute('aria-label', m.type === 'file' ? 'Delete ' + m.file.name : 'Delete message');
+      b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>';
+      b.onclick = function(){ del(m, b); };
+      foot.appendChild(b);
+    }
+    box.appendChild(foot);
     return box;
   }
 
@@ -129,7 +144,7 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
   list.addEventListener('scroll', function(){ stick = list.scrollHeight - list.scrollTop - list.clientHeight < 60; });
 
   function add(msgs){
-    var fresh = msgs.filter(function(m){ if (seen[m.id]) return false; seen[m.id] = 1; return true; });
+    var fresh = msgs.filter(function(m){ if (seen[m.id] || gone[m.id]) return false; seen[m.id] = 1; return true; });
     fresh.forEach(function(m){
       var i = rows.length;
       while (i > 0 && rows[i - 1].m.id > m.id) i--;
@@ -140,6 +155,21 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
     if (fresh.length) days();
     $('empty').hidden = rows.length > 0;
     older.hidden = !more;
+  }
+  function drop(ids){
+    var n = rows.length;
+    ids.forEach(function(id){ gone[id] = 1; });
+    rows = rows.filter(function(r){ if (gone[r.m.id]) { r.el.remove(); return false; } return true; });
+    if (rows.length !== n) days();
+    $('empty').hidden = rows.length > 0;
+  }
+  function del(m, b){
+    if (!confirm(m.type === 'file' ? 'Delete ' + m.file.name + ' for everyone?' : 'Delete this message for everyone?')) return;
+    b.disabled = true;
+    fetch('/chat/delete', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: m.id }) })
+      .then(function(r){ return r.json(); })
+      .then(function(d){ if (!d.success) throw new Error(d.error || ''); say(''); drop([m.id]); })
+      .catch(function(e){ b.disabled = false; say('Not deleted. ' + (e.message || 'Try again.'), true); });
   }
   function days(){
     col.querySelectorAll('.day').forEach(function(x){ x.remove(); });
@@ -156,8 +186,15 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
     });
   }
   function catchUp(){
-    var last = rows.length ? rows[rows.length - 1].m.id : 0;
-    return gap(last);
+    var had = rows.map(function(r){ return r.m.id; }), last = had.length ? had[had.length - 1] : 0;
+    // The newest page also shows what was deleted while this screen was away.
+    return get('').then(function(d){
+      var now = {}, from = d.more ? d.messages[0].id : 0;
+      d.messages.forEach(function(m){ now[m.id] = 1; });
+      drop(had.filter(function(id){ return id >= from && !now[id]; }));
+      if (d.more && from > last) return gap(last);
+      var was = stick; add(d.messages); if (was) bottom();
+    });
   }
   function gap(from){
     return get('?after=' + from).then(function(d){
@@ -166,6 +203,7 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
     });
   }
   older.addEventListener('click', function(){
+    if (!rows.length) { location.reload(); return; }
     older.disabled = true;
     var h = list.scrollHeight, top = list.scrollTop;
     get('?before=' + rows[0].m.id).then(function(d){
@@ -185,7 +223,9 @@ textarea{flex:1;min-width:0;height:44px;max-height:130px;resize:none;padding:10p
       catchUp().catch(function(){});
     };
     es.onmessage = function(ev){
-      var was = stick; add([JSON.parse(ev.data)]); if (was) bottom();
+      var m = JSON.parse(ev.data);
+      if (m.type === 'deleted') { drop([m.id]); return; }
+      var was = stick; add([m]); if (was) bottom();
     };
     es.onerror = function(){
       offline = true; say('Reconnecting…');

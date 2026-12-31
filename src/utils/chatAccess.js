@@ -75,7 +75,7 @@ function allows(method, path) {
     return ["/chat", "/chat/messages", "/chat/stream"].includes(path)
         || /^\/chat\/file\/[0-9a-f]{32}(\.[a-z0-9]{1,8})?$/.test(path);
   }
-  return m === "POST" && ["/chat/join", "/chat/send", "/chat/upload"].includes(path);
+  return m === "POST" && ["/chat/join", "/chat/send", "/chat/upload", "/chat/delete"].includes(path);
 }
 
 module.exports = { isOn, friendsCanLogin, chatSecret, ownerName, cleanName, isOwnerName, token, verify, allows, NAME_MAX };
