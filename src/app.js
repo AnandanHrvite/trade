@@ -1177,7 +1177,7 @@ const OPEN_PATHS = [
   "/deploy/webhook",      // GitHub Actions webhook — must be open for GitHub to reach it
   "/deploy/status",       // deploy status poll — read-only
   // Friends chat — a friend has no API_SECRET; the login gate is its boundary.
-  "/chat", "/chat/messages", "/chat/stream", "/chat/join", "/chat/send", "/chat/upload", "/chat/delete",
+  "/chat", "/chat/messages", "/chat/stream", "/chat/join", "/chat/send", "/chat/upload", "/chat/delete", "/chat/friends", "/chat/friends/remove",
   // NOTE: /settings/save requires API_SECRET (write operation)
   // NOTE: paper /reset and /exit require secret; paper /start and /stop are opened by OPEN_PAPER_CTRL_RE below
   // NOTE: /api/holidays/refresh requires API_SECRET (write operation)
@@ -1479,11 +1479,17 @@ app.use("/ema9_cross-backtest", lazyRouter(() => require("./routes/ema9CrossBack
 app.post("/chat/join", (req, res) => {
   if (!req.chatFriend) return res.redirect("/chat");   // the owner needs no name form
   const chat = require("./routes/chat");
-  const name = chatAccess.cleanName(req.body && req.body.name);
-  if (!name) return res.status(400).send(chat.namePage("Please enter your name."));
-  if (chatAccess.isOwnerName(name)) return res.status(400).send(chat.namePage("That name is taken. Please use another."));
-  const token = chatAccess.token(name);
-  res.setHeader("Set-Cookie", `${LOGIN_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${loginMaxAge()}`);
+  const sent = new RegExp(`(?:^|;\\s*)${chatAccess.CHAT_ID_COOKIE}=([0-9a-f]{32})(?:;|$)`).exec(req.headers.cookie || "");
+  const id = sent ? sent[1] : chatAccess.newId();
+  const got = chatAccess.claim(req.body && req.body.name, id);
+  if (!got.ok) return res.status(400).send(chat.namePage(got.error));
+  const name = got.name;
+  const token = chatAccess.token(name, id);
+  res.setHeader("Set-Cookie", [
+    `${LOGIN_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${loginMaxAge()}`,
+    // Outlives logout: it is what lets this browser take its own name again.
+    `${chatAccess.CHAT_ID_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${400 * 24 * 3600}`,
+  ]);
   console.log(`💬 [CHAT] ${name} joined from ${_clientIp(req)}`);
   chat.announceJoin(name).catch(e => console.warn(`[chat] could not save the join note: ${e.message}`));
   res.send(loginSavedPage(token));

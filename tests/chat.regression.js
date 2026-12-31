@@ -113,7 +113,9 @@ https.request = (url, opts, cb) => {
   const server = http.createServer(app).listen(0);
   await new Promise(r => server.once("listening", r));
   port = server.address().port;
-  const ravi = access.token("Ravi"), mani = access.token("Mani");
+  const signIn = (n, id = access.newId()) => { const c = access.claim(n, id); assert.ok(c.ok, c.error); return access.token(c.name, id); };
+  const raviId = access.newId();
+  const ravi = signIn("Ravi", raviId), mani = signIn("Mani");
 
   console.log("\nGROUP 1 — who may sign in");
   await check("off by default, and needs a login gate and its own code", async () => {
@@ -123,15 +125,38 @@ https.request = (url, opts, cb) => {
     }
   });
   await check("a cookie carries the name and cannot be altered", () => {
-    assert.deepStrictEqual(access.verify(access.token("ரவி K")), { name: "ரவி K" });
-    const [a, , c] = ravi.split(".");
-    assert.strictEqual(access.verify([a, Buffer.from("Mani").toString("base64url"), c].join(".")), null);
+    assert.deepStrictEqual(access.verify(signIn("ரவி K")), { name: "ரவி K" });
+    const [a, , i, c] = ravi.split(".");
+    assert.strictEqual(access.verify([a, Buffer.from("Mani").toString("base64url"), i, c].join(".")), null);
     for (const bad of ["", "chat..", undefined, crypto.createHash("sha256").update("owner-pass").digest("hex")]) assert.strictEqual(access.verify(bad), null);
   });
   await check("changing the code signs friends out", () => withEnv({ CHAT_SECRET: "other" }, () => assert.strictEqual(access.verify(ravi), null)));
   await check("a friend cannot pass as the owner, even with a hand-signed cookie", () => {
     for (const n of ["Boss", "boss ", "B.o.s.s", "BOSS\u200b"]) assert.ok(access.isOwnerName(n), n);
     assert.deepStrictEqual(access.verify(access.token("boss")), { name: "" });
+  });
+  await check("two friends cannot use one name", () => {
+    const other = access.newId();
+    for (const n of ["Ravi", "ravi", " RAVI. ", "R a v i"]) assert.ok(!access.claim(n, other).ok, n);
+    assert.deepStrictEqual(access.claim("ravi", raviId), { ok: true, name: "Ravi" });   // same browser, after logout
+    // A friend knows the code, so could sign any name by hand: still not theirs.
+    assert.deepStrictEqual(access.verify(access.token("Ravi", other)), { name: "" });
+    assert.deepStrictEqual(access.verify(access.token("Ravi")), { name: "" });
+    assert.deepStrictEqual(access.verify(access.token("Nobody", other)), { name: "" });
+    assert.ok(access.claim("ரவி", other).ok && access.claim("ரவு", access.newId()).ok, "different Tamil names were treated as one");
+    assert.ok(!fs.readFileSync(path.join(store.DIR, "names.json"), "utf8").includes(raviId), "the browser id is stored in the clear");
+  });
+  await check("the owner can free a name; a friend cannot", async () => {
+    const old = signIn("Kumar"), id = access.newId();
+    assert.ok(!access.claim("Kumar", id).ok);
+    assert.strictEqual((await call("GET", "/chat/friends", { as: ravi })).status, 403);
+    assert.strictEqual((await call("POST", "/chat/friends/remove", { as: ravi, body: { name: "Kumar" } })).status, 403);
+    assert.ok(!access.allows("GET", "/chat/friends") && !access.allows("POST", "/chat/friends/remove"));
+    const left = (await call("POST", "/chat/friends/remove", { body: { name: "Kumar" } })).json.friends.map(f => f.name);
+    assert.ok(!left.includes("Kumar") && left.includes("Ravi"));
+    assert.deepStrictEqual(access.verify(old), { name: "" });
+    assert.ok(access.claim("Kumar", id).ok);
+    assert.deepStrictEqual(access.verify(old), { name: "" }, "the old phone got the name back");
   });
   await check("names are cleaned", () => {
     assert.strictEqual(access.cleanName("  Ravi \u202e  K\n"), "Ravi K");

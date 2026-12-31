@@ -8,6 +8,8 @@
  * POST /chat/upload        → raw file bytes, name in X-File-Name (URI-encoded)
  * POST /chat/delete        → { id }: the owner any message, a friend their own
  * GET  /chat/file/:id      → a shared file
+ * GET  /chat/friends       → owner only: names in use
+ * POST /chat/friends/remove → owner only: { name } frees the name, signs it out
  * POST /chat/join          → lives in app.js: it re-issues the login cookie
  *
  * Who is asking: app.js's login gate sets req.chatFriend for a friend session
@@ -177,6 +179,15 @@ router.get("/file/:id", (req, res) => {
   res.sendFile(path.basename(file), { root: path.dirname(file), cacheControl: false, headers: { "Cache-Control": "private, no-cache" } }, (err) => {
     if (err && !res.headersSent) res.status(404).json({ success: false, error: "File not found." });
   });
+});
+
+// ── Names in use (owner only; the login gate refuses friends these paths too) ─
+router.use("/friends", (req, res, next) => (req.chatFriend ? res.status(403).json({ success: false, error: "Not allowed." }) : next()));
+router.get("/friends", (req, res) => res.json({ success: true, friends: access.friends() }));
+router.post("/friends/remove", (req, res) => {
+  access.release(String((req.body && req.body.name) || ""));
+  for (const s of [..._streams]) if (!stillAllowed(s)) drop(s);   // out now, not at the next message
+  res.json({ success: true, friends: access.friends() });
 });
 
 router.use((req, res) => res.status(404).json({ success: false, error: "Not found." }));
