@@ -1446,6 +1446,11 @@ const SETTINGS_SCHEMA = [
       { key: "DEMO_LOGIN_SECRET",  label: "Demo Password", type: "password", effect: EFFECT.INSTANT, desc: "Password that opens the read-only demo session. Every action route is refused for it: no start/stop/exit, no settings, no downloads, no broker login." },
       { key: "DEMO_SHOW_LIVE",     label: "Demo: Include P&L History", type: "toggle", effect: EFFECT.INSTANT, desc: "Let the demo see the P&L History page (real-money history). OFF = paper, backtest and monitors only.", default: "false" },
 
+      // ── Friends chat (chat-only login) ──────────────────────────────────────
+      { key: "CHAT_ENABLED",    label: "Friends Chat", type: "toggle", effect: EFFECT.INSTANT, desc: "Show the Friends Chat page. Chats are copied to the Google Drive account connected in Backup & Restore.", default: "false", subheader: "Friends Chat" },
+      { key: "CHAT_SECRET",     label: "Friends Chat Code", type: "password", effect: EFFECT.INSTANT, desc: "Friends type this on the login page, give their name, and see only the chat. Needs a Login Password set and must differ from it. Changing it signs all friends out." },
+      { key: "CHAT_OWNER_NAME", label: "Your Name in Chat", type: "text", effect: EFFECT.INSTANT, desc: "Name friends see on your messages. Friends cannot use it.", default: "Admin" },
+
       // ── Write rate limit (POST/PUT/DELETE/PATCH per IP) ─────────────────────
       { key: "WRITE_RATE_PER_MIN", label: "Write Rate (req/min/IP)", type: "number", min: 0,   max: 6000, step: 10, effect: EFFECT.INSTANT, desc: "Max state-changing requests per minute per IP (0 = off).", default: "120", subheader: "Rate Limits" },
       { key: "WRITE_RATE_BURST",   label: "Write Rate Burst",        type: "number", min: 1,   max: 500,  step: 1,  effect: EFFECT.INSTANT, desc: "Short-burst request allowance.",  default: "30"  },
@@ -1895,6 +1900,7 @@ const IMMEDIATE_KEYS = new Set([
   "BB_RSI_MODE_ENABLED", "BB_RSI_VIX_ENABLED", "BB_RSI_EXPIRY_DAY_ONLY",
   "API_SECRET", "LOGIN_SECRET", "LOGIN_OTP_MOBILE", "UI_THEME",
   "DEMO_LOGIN_ENABLED", "DEMO_LOGIN_SECRET", "DEMO_SHOW_LIVE",
+  "CHAT_ENABLED", "CHAT_SECRET", "CHAT_OWNER_NAME",
   "UI_SHOW_SIMULATE", "UI_SHOW_COMPARE", "UI_SHOW_TRACKER",
   // EMA_RSI_ST thresholds — read from process.env inside getSignal() / per-tick on every candle
   "RSI_CE_MIN", "RSI_CE_MAX", "RSI_PE_MAX", "RSI_PE_MIN",

@@ -61,6 +61,7 @@ const TAR_EXCLUDES = [
   "trading-data/.google_drive.json",   // Drive client secret + refresh token — never ship it inside a backup
   "trading-data/brokers.json",         // broker API secrets — same rule; re-add brokers on the Brokers page after a restore
   "trading-data/login_attempts.json",  // login forensics (IPs, old typed passwords) — not trading state
+  "trading-data/chat/files",           // shared chat files — chatStore already puts each one on Drive
   "trading-data/server_logs",          // console-log archive: diagnostics, self-pruning, would bloat the Drive push
 ];
 

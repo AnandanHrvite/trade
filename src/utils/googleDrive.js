@@ -194,7 +194,7 @@ function saveCredentials(clientId, clientSecret) {
   writeStore({
     clientId: id,
     clientSecret: secret,
-    ...(changed ? { refreshToken: null, accessToken: null, accessExpiresAt: 0, account: null, folderId: null, lastError: null } : {}),
+    ...(changed ? { refreshToken: null, accessToken: null, accessExpiresAt: 0, account: null, folderId: null, chatFolderId: null, lastError: null } : {}),
   });
   _pending = null;
   return { ok: true, reconnectNeeded: changed };
@@ -306,7 +306,7 @@ async function disconnect() {
     try { await postForm(REVOKE_URL, { token: s.refreshToken }, 10_000); } catch (_) {}
   }
   _pending = null;
-  writeStore({ refreshToken: null, accessToken: null, accessExpiresAt: 0, account: null, folderId: null, lastError: null, lastUpload: null });
+  writeStore({ refreshToken: null, accessToken: null, accessExpiresAt: 0, account: null, folderId: null, chatFolderId: null, lastError: null, lastUpload: null });
   console.log("[gdrive] disconnected");
   return { ok: true };
 }
@@ -364,25 +364,30 @@ async function driveJson(url, { method = "GET", token, body = null, headers = {}
  * only see folders this app created, so a remembered id that has been trashed or
  * deleted by hand is simply recreated.
  */
-async function ensureFolder(token) {
-  const s = readStore();
-  if (s.folderId) {
-    const res = await driveJson(`${FILES_URL}/${encodeURIComponent(s.folderId)}?fields=id,trashed`, { token });
-    if (res.status === 200 && res.json && !res.json.trashed) return s.folderId;
+async function ensureFolder(token, storeKey = "folderId", name = folderName()) {
+  const known = readStore()[storeKey];
+  if (known) {
+    const res = await driveJson(`${FILES_URL}/${encodeURIComponent(known)}?fields=id,trashed`, { token });
+    if (res.status === 200 && res.json && !res.json.trashed) return known;
+    // Only a real "gone" answer may lead to a new folder. A 401/5xx says nothing
+    // about the folder, and recreating on one would split the files across two.
+    if (res.status !== 200 && res.status !== 404) {
+      throw new Error(`Could not check the Drive folder: ${googleError(res, `HTTP ${res.status}`)}`);
+    }
   }
   const res = await driveJson(`${FILES_URL}?fields=id`, {
     method: "POST", token,
-    body: { name: folderName(), mimeType: FOLDER_MIME },
+    body: { name, mimeType: FOLDER_MIME },
   });
   if (res.status !== 200 || !res.json || !res.json.id) {
     throw new Error(`Could not create the Drive folder: ${googleError(res, `HTTP ${res.status}`)}`);
   }
-  writeStore({ folderId: res.json.id });
+  writeStore({ [storeKey]: res.json.id });
   return res.json.id;
 }
 
 /** PUT the file body into an open resumable session. Resolves the Drive file JSON. */
-function putStream(sessionUrl, filePath, size) {
+function putStream(sessionUrl, filePath, size, mime = "application/gzip") {
   return new Promise((resolve, reject) => {
     // Opened before the request so the response handler below can always close
     // it — the 'response' callback only ever fires later, but declaring it first
@@ -394,7 +399,7 @@ function putStream(sessionUrl, filePath, size) {
     try {
       req = https.request(sessionUrl, {
         method: "PUT",
-        headers: { "Content-Type": "application/gzip", "Content-Length": size },
+        headers: { "Content-Type": mime, "Content-Length": size },
       }, (res) => {
         let text = "";
         res.setEncoding("utf8");
@@ -526,6 +531,41 @@ async function uploadFile(filePath, opts = {}) {
   }
 }
 
+// ── Friends chat ─────────────────────────────────────────────────────────────
+// Its own folder: uploadFile() prunes the backup folder down to the newest N
+// files, which would delete chat files sitting beside the archives.
+const CHAT_FOLDER = "Trading Bot Chat";
+
+/** Resolve the chat folder (created on first use). Throws when Drive is unreachable. */
+async function chatFolder() {
+  const res = () => ensureFolder(token, "chatFolderId", CHAT_FOLDER);
+  let token = await getAccessToken();
+  try { return await res(); }
+  catch (_) { token = await getAccessToken(true); return res(); }   // token died early — one fresh try
+}
+
+/**
+ * Store one local file in the chat folder. With `fileId` the existing Drive file
+ * is overwritten in place; if it was deleted by hand a new one is created.
+ * Resolves the Drive file id. Throws on failure — the chat sync retries.
+ */
+async function putChatFile({ folderId, filePath, name, mime, fileId = null }) {
+  const token = await getAccessToken();
+  const size  = fs.statSync(filePath).size;
+  const base  = fileId ? `${UPLOAD_URL}/${encodeURIComponent(fileId)}` : UPLOAD_URL;
+  const res = await driveJson(`${base}?uploadType=resumable&fields=id`, {
+    method: fileId ? "PATCH" : "POST", token,
+    body: fileId ? { name } : { name, parents: [folderId] },
+    headers: { "X-Upload-Content-Type": mime, "X-Upload-Content-Length": String(size) },
+  });
+  if (res.status === 404 && fileId) return putChatFile({ folderId, filePath, name, mime });
+  if (res.status !== 200 || !res.headers.location) {
+    throw new Error(`Drive refused the upload: ${googleError(res, `HTTP ${res.status}`)}`);
+  }
+  const file = await putStream(res.headers.location, filePath, size, mime);
+  return file.id || fileId;
+}
+
 // ── Status (Settings UI) ─────────────────────────────────────────────────────
 function status() {
   const s = readStore();
@@ -553,5 +593,7 @@ module.exports = {
   cancelDeviceAuth,
   disconnect,
   uploadFile,
+  chatFolder,
+  putChatFile,
   status,
 };

@@ -37,6 +37,7 @@ const sharedSocketState = require("./utils/sharedSocketState");
 const crypto = require("crypto");
 const loginLogStore = require("./utils/loginLogStore");
 const demoMode      = require("./utils/demoMode");   // read-only stakeholder login
+const chatAccess    = require("./utils/chatAccess"); // friends' login — opens /chat and nothing else
 const { sendTelegram, sendTelegramSync, getTelegramHealth, isConfigured: telegramConfigured } = require("./utils/notify");
 const consolidatedEodReporter = require("./utils/consolidatedEodReporter");
 const manualTradesSyncJob = require("./utils/manualTradesSyncJob");
@@ -634,6 +635,16 @@ app.post("/login", (req, res) => {
     return res.send(loginSavedPage(demoMode.token()));
   }
 
+  // ── Friends' chat code — same form, opens only the chat ────────────────────
+  // Unlike the two logins above this does NOT clear the IP's failed-try counter:
+  // a friend could otherwise type the code between guesses at the owner password
+  // and never get locked out.
+  if (chatAccess.friendsCanLogin() && _safeEq(req.body.password, chatAccess.chatSecret())) {
+    console.log(`💬 [LOGIN] Chat code accepted from ${ip}`);
+    res.setHeader("Set-Cookie", `${LOGIN_COOKIE}=${chatAccess.token()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${loginMaxAge()}`);
+    return res.redirect("/chat");   // asks for the name; the login is saved after that
+  }
+
   // ── Failed attempt — increment rate limit counter ──────────────────────────
   if (_loginAttempts[ip]) _loginAttempts[ip].count++;
   else _loginAttempts[ip] = { count: 1, firstAttempt: now };
@@ -747,7 +758,7 @@ app.post("/login/restore", (req, res) => {
   if (!secret) return res.json({ success: true });
   const t = String((req.body && req.body.token) || "");
   const ownerToken = crypto.createHash("sha256").update(secret).digest("hex");
-  const ok = _safeEq(t, ownerToken) || (demoMode.isEnabled() && _safeEq(t, demoMode.token()));
+  const ok = _safeEq(t, ownerToken) || (demoMode.isEnabled() && _safeEq(t, demoMode.token())) || !!chatAccess.verify(t);
   if (!ok) return res.status(401).json({ success: false });
   res.setHeader("Set-Cookie", `${LOGIN_COOKIE}=${t}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${loginMaxAge()}`);
   return res.json({ success: true });
@@ -783,6 +794,18 @@ app.use((req, res, next) => {
   if (demoMode.isEnabled() && _safeEq(cookies[LOGIN_COOKIE], demoMode.token())) {
     res.setHeader("Set-Cookie", `${LOGIN_COOKIE}=${demoMode.token()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${loginMaxAge()}`);
     return demoMode.runAsDemo(true, () => next());
+  }
+  // Friend (chat only). Decided here, before any router: whatever is not on
+  // chatAccess's short list is refused, so no page of the app can reach a friend.
+  const friend = chatAccess.verify(cookies[LOGIN_COOKIE]);
+  if (friend) {
+    if (!chatAccess.allows(req.method, req.path)) {
+      if (req.method === "GET" && (req.headers.accept || "").includes("text/html")) return res.redirect("/chat");
+      return res.status(403).json({ success: false, error: "Not allowed." });
+    }
+    req.chatFriend = { name: friend.name, token: cookies[LOGIN_COOKIE] };
+    res.setHeader("Set-Cookie", `${LOGIN_COOKIE}=${cookies[LOGIN_COOKIE]}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${loginMaxAge()}`);
+    return next();
   }
   // Not authenticated — redirect HTML pages, block API calls
   if (req.headers.accept && req.headers.accept.includes("text/html")) {
@@ -1153,6 +1176,8 @@ const OPEN_PATHS = [
   "/health",              // health check — must be open for uptime monitors / PM2 probes
   "/deploy/webhook",      // GitHub Actions webhook — must be open for GitHub to reach it
   "/deploy/status",       // deploy status poll — read-only
+  // Friends chat — a friend has no API_SECRET; the login gate is its boundary.
+  "/chat", "/chat/messages", "/chat/stream", "/chat/join", "/chat/send", "/chat/upload",
   // NOTE: /settings/save requires API_SECRET (write operation)
   // NOTE: paper /reset and /exit require secret; paper /start and /stop are opened by OPEN_PAPER_CTRL_RE below
   // NOTE: /api/holidays/refresh requires API_SECRET (write operation)
@@ -1164,6 +1189,7 @@ const OPEN_PATHS = [
 const OPEN_PREFIXES = [
   "/backtest/result/",           // saved /backtest runs (re-open, JSON)
   "/auth/callback",              // broker OAuth redirect — arrives with the broker's own query string
+  "/chat/file/",                 // files shared in the friends chat
   "/docs/file/",                 // guide HTML
   "/docs/pdf/",                  // guide PDF export
   "/mcp-data/",                  // read-only JSON for the trade-results MCP (still login-gated)
@@ -1449,6 +1475,20 @@ app.use("/ema9_cross-paper",    require("./routes/ema9CrossPaper"));        // �
 app.use("/ema9_cross-backtest", lazyRouter(() => require("./routes/ema9CrossBacktest")));     // ← same signal engine, paper's exits
 
 
+// A friend gives their name: re-issue the login cookie with the name inside.
+app.post("/chat/join", (req, res) => {
+  if (!req.chatFriend) return res.redirect("/chat");   // the owner needs no name form
+  const chat = require("./routes/chat");
+  const name = chatAccess.cleanName(req.body && req.body.name);
+  if (!name) return res.status(400).send(chat.namePage("Please enter your name."));
+  if (chatAccess.isOwnerName(name)) return res.status(400).send(chat.namePage("That name is taken. Please use another."));
+  const token = chatAccess.token(name);
+  res.setHeader("Set-Cookie", `${LOGIN_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${loginMaxAge()}`);
+  console.log(`💬 [CHAT] ${name} joined from ${_clientIp(req)}`);
+  chat.announceJoin(name).catch(e => console.warn(`[chat] could not save the join note: ${e.message}`));
+  res.send(loginSavedPage(token));
+});
+app.use("/chat",           require("./routes/chat"));           // ← friends chat (owner + friends' chat-only login)
 app.use("/deploy",         require("./routes/deploy"));         // ← GitHub Actions deploy status
 app.use("/consolidation",       require("./routes/consolidation"));     // ← unified cross-mode PAPER trade history + analytics
 app.use("/edge-analytics",      require("./routes/edgeAnalytics"));     // ← edge metrics (WR/expectancy/PF/drawdown/by-hour) over recorded trades
@@ -2091,6 +2131,8 @@ server.listen(PORT, HOST, () => {
   catch (err) { console.warn(`[MANUAL-ST] start failed: ${err.message}`); }
 
   // ── Daily downloadable data backup snapshot ────────────────────────────────
+  // Anything a restart cut off before it reached Google Drive goes up now.
+  if (chatAccess.isOn()) require("./utils/chatStore").scheduleSync(60_000);
   try { require("./utils/backupManager").start(); }
   catch (err) { console.warn(`[backup] scheduler start failed: ${err.message}`); }
 
